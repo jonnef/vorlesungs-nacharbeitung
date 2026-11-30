@@ -204,11 +204,13 @@ MIN_EASE = 1.3
 MAX_INTERVAL = 365
 
 
-def schedule(state: dict, grade: int, today: date) -> dict:
+def schedule(state: dict, grade: int, today: date, exam_date: date | None = None) -> dict:
     """Neuer Lernstand nach einer Bewertung.
 
     `state`: reps (richtige Antworten in Folge), interval_days, ease, lapses.
     „Nochmal“ setzt die Karte zurück; sie kommt noch heute wieder dran.
+    Mit `exam_date` (Klausur noch nicht vorbei) kommt die Karte spätestens am Tag vor der
+    Klausur wieder dran. `interval_days` bleibt ungekürzt, damit die Abstände danach normal weiterwachsen.
     """
     if grade not in GRADES:
         raise ValueError("Bewertung muss 1–4 sein.")
@@ -225,8 +227,33 @@ def schedule(state: dict, grade: int, today: date) -> dict:
         interval = 4 if reps == 0 else max(interval + 2, round(interval * ease * 1.3))
         ease = ease + 0.15
     interval = min(interval, MAX_INTERVAL)
+    due = today + timedelta(days=interval)
+    if exam_date and exam_date > today:
+        due = min(due, max(exam_date - timedelta(days=1), today + timedelta(days=1)))
     return {"reps": reps + 1, "interval_days": interval, "ease": round(ease, 2), "lapses": lapses,
-            "due": (today + timedelta(days=interval)).isoformat()}
+            "due": due.isoformat()}
+
+
+def due_label(state: dict, today: date) -> str:
+    """Wann die Karte nach dieser Bewertung wieder drankommt (berücksichtigt den Klausurtermin)."""
+    return interval_label((date.fromisoformat(state["due"]) - today).days)
+
+
+PLAN_BUFFER_DAYS = 3  # die letzten Tage vor der Klausur bleiben für Wiederholungen frei
+
+
+def study_plan(exam_date: date | None, today: date, new_cards: int) -> dict | None:
+    """Wie viele neue Karten pro Tag nötig sind, damit alle vor der Klausur einmal dran waren."""
+    if not exam_date or exam_date < today:
+        return None
+    days_left = (exam_date - today).days
+    plan_days = max(1, days_left - PLAN_BUFFER_DAYS)
+    return {"days_left": days_left, "plan_days": plan_days,
+            "new_per_day": -(-new_cards // plan_days) if new_cards else 0}
+
+
+def countdown_label(days_left: int) -> str:
+    return {0: "heute", 1: "morgen"}.get(days_left, f"in {days_left} Tagen")
 
 
 def interval_label(days: int) -> str:

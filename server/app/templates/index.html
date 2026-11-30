@@ -1,12 +1,113 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Module</h1>
+<style>
+  .today-head { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; }
+  .today-head .stats { display:flex; flex-wrap:wrap; gap:4px 18px; font-size:15px; }
+  .today-head .stats strong { font-size:1.4em; font-variant-numeric:tabular-nums; }
+  .today-head .go { margin-left:auto; }
+  a.button { display:inline-block; padding:8px 16px; border-radius:8px; background:var(--accent); color:#fff;
+             text-decoration:none; font-weight:600; }
+  .exam { display:grid; grid-template-columns:1fr auto; gap:2px 12px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .exam:last-child { border-bottom:0; }
+  .exam .when { font-weight:600; text-align:right; white-space:nowrap; }
+  .exam .when.soon { color:var(--warn); }
+  .exam .detail { grid-column:1 / -1; font-size:14px; color:var(--muted); }
+  .progress { height:6px; border-radius:99px; background:var(--line); overflow:hidden; margin-top:4px; grid-column:1 / -1; }
+  .progress span { display:block; height:100%; background:var(--ok); }
+  ul.plain { list-style:none; padding:0; margin:0; }
+  ul.plain li { padding:6px 0; border-bottom:1px solid var(--line); }
+  ul.plain li:last-child { border-bottom:0; }
+  .tag { font-size:12px; padding:1px 8px; border-radius:99px; border:1px solid currentColor; margin-left:6px; white-space:nowrap; }
+</style>
+
+<h1>Heute <span class="muted" style="font-size:16px;font-weight:400">· {{ today.strftime("%d.%m.%Y") }}</span></h1>
+
+<div class="card today-head">
+  <div class="stats">
+    <span>Fällig <strong>{{ counts.due }}</strong></span>
+    <span>Neu <strong>{{ counts.new }}</strong></span>
+    <span>Heute gelernt <strong>{{ counts.reviewed_today }}</strong></span>
+  </div>
+  {% if counts.due or counts.new %}
+  <a class="button go" href="{{ request.state.base }}/lernen">Lernen starten</a>
+  {% elif counts.total %}
+  <span class="go muted">Für heute alles gelernt ✓</span>
+  {% endif %}
+</div>
+
+{% if plans %}
+<h2>Klausuren</h2>
+<div class="card">
+  {% for p in plans %}
+  <div class="exam">
+    <a href="{{ request.state.base }}/modules/{{ p.id }}">{{ p.name }}</a>
+    <span class="when{% if p.days_left <= 7 %} soon{% endif %}">{{ p.countdown }}
+      <span class="muted" style="font-weight:400">· {{ p.exam_date[8:10] }}.{{ p.exam_date[5:7] }}.</span></span>
+    {% if p.total %}
+    <div class="progress" title="{{ p.seen }} von {{ p.total }} Karten schon einmal gelernt">
+      <span style="width:{{ (100 * p.seen / p.total)|round|int }}%"></span></div>
+    <div class="detail">
+      {{ p.seen }} von {{ p.total }} Karten gelernt
+      {%- if p.new %} · noch {{ p.new }} neu → <strong>ca. {{ p.new_per_day }} pro Tag</strong>
+        {%- if p.days_left > p.plan_days %} (die letzten {{ p.days_left - p.plan_days }} Tage nur Wiederholung){% endif %}
+      {%- else %} · alle Karten schon einmal dran{% endif %}
+      {%- if p.due %} · <a href="{{ request.state.base }}/lernen?modul={{ p.id }}">{{ p.due }} fällig</a>{% endif %}
+    </div>
+    {% else %}
+    <div class="detail">Noch keine Karteikarten.</div>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if plan_new_per_day > new_cards_per_day %}
+  <p class="warn" style="margin:10px 0 0;font-size:14px">Für alle Klausuren zusammen wären etwa {{ plan_new_per_day }}
+    neue Karten pro Tag nötig, eingestellt sind {{ new_cards_per_day }} (<code>NEW_CARDS_PER_DAY</code>). Neue Karten der
+    nächsten Klausur kommen zuerst dran – oder erhöhe das Limit.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if unread %}
+<h2>Neue Notizen</h2>
+<div class="card">
+  <ul class="plain">
+    {% for l in unread %}
+    <li><a href="{{ request.state.base }}/lectures/{{ l.id }}">{{ l.title }}</a>
+      {% if l.is_update %}<span class="tag muted">neue Fassung</span>{% endif %}
+      <div class="muted">{{ l.module }} · fertig am {{ l.done_at[8:10] }}.{{ l.done_at[5:7] }}.</div></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if attention.jobs and not demo %}
+<h2>Braucht Aufmerksamkeit</h2>
+<div class="card">
+  <ul class="plain">
+    {% for j in attention.jobs %}
+    <li>{% set job = j %}{% include "_status.html" with context %}
+      <a href="{{ request.state.base }}{{ j.link }}">{{ j.label }}</a>
+      <span class="muted">· {{ j.module }}{% if j.kind not in ("exam", "conceptmap", "cardcheck") %} · {{ j.title }}{% endif %}
+        · max. {{ "%.2f"|format(j.cost_est_usd) }} USD</span>
+      {% if j.error %}<div class="err" style="font-size:14px">{{ j.error }}</div>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if attention.jobs|selectattr("status", "equalto", "blocked")|list %}
+  <p class="muted" style="margin:8px 0 0">„Budget reicht nicht“ startet automatisch, sobald im Monatsbudget wieder Platz ist.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% if attention.running and not demo %}
+<p class="muted">{{ attention.running }} Auftrag/Aufträge laufen gerade bei Anthropic.</p>
+{% endif %}
+
+<h2>Module</h2>
 <div class="card">
   {% if modules %}
   <table>
-    <tr><th>Modul</th><th>Skripte</th><th>Vorlesungen</th></tr>
+    <tr><th>Modul</th><th>Skripte</th><th>Vorlesungen</th><th>Klausur</th></tr>
     {% for m in modules %}
-    <tr><td><a href="{{ request.state.base }}/modules/{{ m.id }}">{{ m.name }}</a></td><td>{{ m.scripts }}</td><td>{{ m.lectures }}</td></tr>
+    <tr><td><a href="{{ request.state.base }}/modules/{{ m.id }}">{{ m.name }}</a></td><td>{{ m.scripts }}</td><td>{{ m.lectures }}</td>
+      <td class="muted">{% if m.exam_date %}{{ m.exam_date[8:10] }}.{{ m.exam_date[5:7] }}.{{ m.exam_date[:4] }}{% else %}–{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% else %}

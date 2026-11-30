@@ -5,7 +5,7 @@ import json
 import logging
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import anthropic
@@ -677,11 +677,14 @@ class Service:
              [t, t], "c.due, c.id"),
         ]
         if self.new_cards_left_today(today):
-            queries.append(("c.last_reviewed IS NULL", [], "c.lecture_id, c.id"))
+            # Neue Karten aus dem Modul mit der nächsten Klausur zuerst, Module ohne Termin danach.
+            queries.append(("c.last_reviewed IS NULL", [t],
+                            "(m.exam_date IS NULL OR m.exam_date < ?), m.exam_date, c.lecture_id, c.id"))
         queries.append(("c.last_reviewed IS NOT NULL AND c.due <= ?", [t], "c.last_reviewed, c.id"))
         with self.db.connect() as conn:
             for cond, extra, order in queries:
-                row = conn.execute(f"SELECT c.id FROM cards c WHERE {where} AND {cond} ORDER BY {order} LIMIT 1",
+                row = conn.execute(f"SELECT c.id FROM cards c JOIN modules m ON m.id = c.module_id"
+                                   f" WHERE {where} AND {cond} ORDER BY {order} LIMIT 1",
                                    [*args, *extra]).fetchone()
                 if row:
                     return self.card(row["id"])
@@ -690,7 +693,7 @@ class Service:
     def card(self, card_id: int) -> dict | None:
         with self.db.connect() as conn:
             row = conn.execute(
-                "SELECT c.*, l.title AS lecture_title, m.name AS module_name FROM cards c"
+                "SELECT c.*, l.title AS lecture_title, m.name AS module_name, m.exam_date FROM cards c"
                 " JOIN lectures l ON l.id = c.lecture_id JOIN modules m ON m.id = c.module_id WHERE c.id = ?",
                 (card_id,)).fetchone()
         if not row:
@@ -705,7 +708,7 @@ class Service:
         card = self.card(card_id)
         if not card:
             raise ValueError("Karte nicht gefunden.")
-        state = cards.schedule(card, grade, today)
+        state = cards.schedule(card, grade, today, self.exam_date(card))
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE cards SET reps = ?, interval_days = ?, ease = ?, lapses = ?, due = ?, views = views + 1,"
@@ -716,6 +719,71 @@ class Service:
                 "INSERT INTO card_reviews (card_id, grade, first, reviewed_on, created_at) VALUES (?, ?, ?, ?, ?)",
                 (card_id, grade, int(card["last_reviewed"] is None), today.isoformat(), now()))
         return state
+
+    @staticmethod
+    def exam_date(row: dict) -> date | None:
+        """Klausurtermin aus einer Zeile mit Spalte exam_date (Modul oder Karte)."""
+        try:
+            return date.fromisoformat(row["exam_date"]) if row.get("exam_date") else None
+        except ValueError:
+            return None
+
+    def set_exam_date(self, module_id: int, exam_date: date | None) -> None:
+        with self.db.connect() as conn:
+            conn.execute("UPDATE modules SET exam_date = ? WHERE id = ?",
+                         (exam_date.isoformat() if exam_date else None, module_id))
+
+    def mark_notes_read(self, lecture_id: int, job_id: int) -> None:
+        with self.db.connect() as conn:
+            conn.execute("UPDATE lectures SET read_job_id = ? WHERE id = ?", (job_id, lecture_id))
+
+    def exam_plans(self, today) -> list[dict]:
+        """Module mit anstehender Klausur, die nächste zuerst – mit Lernstand und Pensum pro Tag."""
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT m.id, m.name, m.exam_date,"
+                " COUNT(c.id) AS total,"
+                " COALESCE(SUM(c.last_reviewed IS NOT NULL AND c.due <= ?), 0) AS due,"
+                " COALESCE(SUM(c.id IS NOT NULL AND c.last_reviewed IS NULL), 0) AS new"
+                " FROM modules m LEFT JOIN cards c ON c.module_id = m.id AND c.suspended = 0 AND c.deleted_at IS NULL"
+                " WHERE m.exam_date >= ? GROUP BY m.id ORDER BY m.exam_date, m.name",
+                (today.isoformat(), today.isoformat()))]
+        for r in rows:
+            r.update(cards.study_plan(self.exam_date(r), today, r["new"]))
+            r["countdown"] = cards.countdown_label(r["days_left"])
+            r["seen"] = r["total"] - r["new"]
+        return rows
+
+    def unread_notes(self, limit: int = 10) -> list[dict]:
+        """Vorlesungen, deren neueste fertige Notizen seit dem letzten Öffnen entstanden sind."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT l.id, l.title, l.module_id, m.name AS module, j.updated_at AS done_at,"
+                " l.read_job_id IS NOT NULL AS is_update FROM lectures l"
+                " JOIN modules m ON m.id = l.module_id"
+                " JOIN jobs j ON j.id = (SELECT MAX(id) FROM jobs WHERE lecture_id = l.id AND kind = 'notes'"
+                "                        AND status = 'done' AND notes_md IS NOT NULL)"
+                " WHERE l.read_job_id IS NULL OR j.id != l.read_job_id"
+                " ORDER BY j.updated_at DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    MODULE_JOB_KINDS = ("exam", "conceptmap", "cardcheck")  # gehören zum ganzen Modul, nicht zur Vorlesung
+
+    def jobs_needing_attention(self) -> dict:
+        """Neueste Jobs je Vorlesung (bzw. Modul) und Art, die hängen: Fehler, Freigabe, Budget."""
+        kinds = ", ".join(f"'{k}'" for k in self.MODULE_JOB_KINDS)
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT j.id, j.kind, j.status, j.error, j.cost_est_usd, j.lecture_id, l.title,"
+                " l.module_id, m.name AS module FROM jobs j"
+                " JOIN lectures l ON l.id = j.lecture_id JOIN modules m ON m.id = l.module_id"
+                " WHERE j.status IN ('estimated', 'blocked', 'failed') AND NOT EXISTS ("
+                "   SELECT 1 FROM jobs n JOIN lectures nl ON nl.id = n.lecture_id"
+                "   WHERE n.kind = j.kind AND n.id > j.id"
+                f"   AND (n.lecture_id = j.lecture_id OR (j.kind IN ({kinds}) AND nl.module_id = l.module_id)))"
+                " ORDER BY j.status = 'failed' DESC, j.id DESC")]
+            running = conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'submitted'").fetchone()["c"]
+        return {"jobs": rows, "running": running}
 
     def set_card_archived(self, card_id: int, archived: bool) -> None:
         """Von Hand archivieren bzw. wiederherstellen; ein automatischer Grund entfällt dabei.

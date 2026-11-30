@@ -2,6 +2,22 @@
 {% block title %}{{ module.name }}{% endblock %}
 {% block content %}
 <h1>{{ module.name }}</h1>
+<div class="card" style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center">
+  <span><strong>Klausur:</strong>
+  {% if module.exam_date %}{{ module.exam_date[8:10] }}.{{ module.exam_date[5:7] }}.{{ module.exam_date[:4] }}
+    {%- if plan %} <span class="muted">· {{ plan.countdown }}{% if plan.new %} · noch {{ plan.new }} neue {{ "Karte" if plan.new == 1 else "Karten" }},
+      ca. {{ plan.new_per_day }} pro Tag{% endif %}</span>{% else %} <span class="muted">· vorbei</span>{% endif %}
+  {% else %}<span class="muted">kein Termin – mit Termin plant die App die Wiederholungen bis zur Klausur</span>{% endif %}</span>
+  {% if not demo %}
+  <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/klausurtermin"
+        style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto">
+    <input type="date" name="exam_date" value="{{ module.exam_date or '' }}" aria-label="Klausurtermin"
+           style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)">
+    <button>Speichern</button>
+    {% if module.exam_date %}<button class="secondary" name="entfernen" value="1">Entfernen</button>{% endif %}
+  </form>
+  {% endif %}
+</div>
 {% with q = "", transkript = false %}{% include "_search_form.html" %}{% endwith %}
 <p><a href="{{ request.state.base }}/modules/{{ module.id }}/glossar">Glossar</a>
   <span class="muted">· {{ glossary_count }} Einträge aus {{ glossary_status.lectures }} Vorlesungen

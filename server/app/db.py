@@ -6,10 +6,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA = """
+-- exam_date: Klausurtermin (JJJJ-MM-TT) oder NULL – steuert Lernplan und Wiederholungsabstände.
 CREATE TABLE IF NOT EXISTS modules (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    exam_date TEXT
 );
 
 CREATE TABLE IF NOT EXISTS scripts (
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS lectures (
     duration_sec REAL NOT NULL,
     segments_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    read_job_id INTEGER,  -- zuletzt geöffnete Notizen-Fassung (für „Neue Notizen“ auf der Startseite)
     UNIQUE (module_id, source_filename)
 );
 
@@ -200,6 +203,15 @@ class Database:
             conn.execute("ALTER TABLE jobs ADD COLUMN source_ids TEXT")
         if "note" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage_log)")}:
             conn.execute("ALTER TABLE usage_log ADD COLUMN note TEXT")
+        if "exam_date" not in {r["name"] for r in conn.execute("PRAGMA table_info(modules)")}:
+            conn.execute("ALTER TABLE modules ADD COLUMN exam_date TEXT")
+        if "read_job_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(lectures)")}:
+            conn.execute("ALTER TABLE lectures ADD COLUMN read_job_id INTEGER")
+            # Bestehende Notizen gelten als gelesen, sonst stünden nach dem Update alle unter „Neu“.
+            if "notes_md" in {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}:
+                conn.execute(
+                    "UPDATE lectures SET read_job_id = (SELECT MAX(id) FROM jobs WHERE lecture_id = lectures.id"
+                    " AND kind = 'notes' AND status = 'done' AND notes_md IS NOT NULL)")
         card_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cards)")}
         for col, typ in (("deleted_at", "TEXT"), ("checked_at", "TEXT"), ("archive_reason", "TEXT"),
                          ("kept", "INTEGER NOT NULL DEFAULT 0")):

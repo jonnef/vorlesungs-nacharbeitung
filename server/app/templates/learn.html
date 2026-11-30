@@ -74,34 +74,92 @@
   @media (max-width: 480px) { .learn-card { padding:16px; } .grades { gap:6px; }
     .grades button { font-size:14px; padding:8px 2px; } }
   table.learn-modules td:not(:first-child), table.learn-modules th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
+  /* Aufbau: Karte zuerst, Filter im Knopf, Fortschritt darunter */
+  .learn-wrap { max-width:720px; margin:0 auto; }
+  .learn-head { display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap; }
+  .learn-head h1 { margin:0; }
+  .filter-menu { position:relative; }
+  .filter-menu > summary { list-style:none; cursor:pointer; border:1px solid var(--line); background:var(--card);
+          border-radius:10px; padding:7px 12px; font-size:14px; font-weight:500; display:flex; gap:6px; align-items:center;
+          max-width:62vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .filter-menu > summary::-webkit-details-marker { display:none; }
+  .filter-menu .n { background:var(--accent); color:#fff; border-radius:99px; font-size:11px; font-weight:700; padding:0 6px; }
+  .filter-menu .panel { position:absolute; right:0; top:calc(100% + 6px); z-index:15; width:min(340px, calc(100vw - 32px));
+          background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px;
+          box-shadow:0 10px 30px rgba(0,0,0,.15); display:flex; flex-direction:column; gap:12px; }
+  .filter-menu .panel { align-items:flex-start; }
+  .filter-menu .panel select { width:100%; }
+  .learn-stats { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 14px; }
+  .learn-stats .pill.grey { background:var(--soft); color:var(--muted); }
+  .check-status:empty { display:none; }
+  .answer-check:not(.active) { margin:0; }
+  @media (max-width: 480px) { .learn-stats .stack { display:none; } }
+  .learn-stats .pill a { color:inherit; text-decoration:none; margin-left:2px; }
+  .learn-card { border-radius:18px; padding:22px 20px; box-shadow:0 6px 24px rgba(28,25,23,.06); margin-top:0; }
+  .learn-card .front { font-size:1.2em; font-weight:600; line-height:1.45; letter-spacing:-.01em; }
+  .learn-card .front strong { font-weight:700; }
+  details.answer { margin-top:18px; }
+  details.answer > summary { background:var(--accent); color:#fff; border-color:var(--accent); padding:13px 14px;
+          border-radius:12px; font-size:16px; }
+  .talk { display:flex; gap:8px; margin-top:10px; }
+  .talk button, .talk label { flex:1; display:flex; justify-content:center; align-items:center; gap:6px; padding:11px 8px;
+          border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--fg); font-size:15px;
+          font-weight:500; cursor:pointer; }
+  .talk button:hover, .talk label:hover { border-color:var(--accent); }
+  .talk[hidden], .talk button[hidden] { display:none; }
+  .answer-check { border-top:0; padding-top:0; margin-top:6px; }
+  .answer-check.active { border-top:1px dashed var(--line); padding-top:12px; margin-top:16px; }
+  .under { display:flex; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; font-size:14px; margin:12px 4px 0; }
+  .under a { text-decoration:none; }
+  .progress { margin:18px 4px 0; }
+  .progress .lbl { display:flex; justify-content:space-between; gap:8px; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  .progress .b { height:6px; background:var(--line); border-radius:9px; overflow:hidden; }
+  .progress .b span { display:block; height:100%; background:var(--accent); }
+  .progress.exam .b span { background:var(--warn); }
+  .done-card { text-align:center; padding:28px 20px; }
+  .done-card .big { font-size:34px; line-height:1; }
+  details.modules-box { margin-top:24px; }
+  details.modules-box > summary { font-weight:600; }
+  @media (max-width: 480px) { .learn-card { padding:18px 16px; } .learn-card .front { font-size:1.12em; } }
+  @media (prefers-color-scheme: dark) { details.answer > summary { background:#1d4ed8; border-color:#1d4ed8; } }
 </style>
 
-<h1>Lernen</h1>
+<div class="learn-wrap">
+{% set n_filters = (1 if f.art else 0) + (1 if f.ohne_tr else 0) %}
+{% set module_label = (all_modules|selectattr("id", "equalto", f.modul)|map(attribute="name")|first) if f.modul else "Alle Module" %}
+<div class="learn-head">
+  <h1>Lernen</h1>
+  <details class="filter-menu" id="filter-menu">
+    <summary aria-label="Auswahl ändern">⚙︎ {{ module_label }}{% if n_filters %} <span class="n">+{{ n_filters }}</span>{% endif %} ▾</summary>
+    <form class="panel learn-filters" method="get" action="{{ request.state.base }}/lernen" id="filters">
+      <select name="modul" aria-label="Modul">
+        <option value="">Alle Module</option>
+        {% for m in all_modules %}<option value="{{ m.id }}"{% if f.modul == m.id %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
+      </select>
+      <span class="seg" role="radiogroup" aria-label="Art">
+        {% for value, label in [("", "Alles"), ("karte", "Karten"), ("aufgabe", "Aufgaben")] %}
+        <label><input type="radio" name="art" value="{{ value }}"{% if f.art == value %} checked{% endif %}>{{ label }}</label>
+        {% endfor %}
+      </span>
+      <label class="check"><input type="checkbox" name="ohne_tr" value="1"{% if f.ohne_tr %} checked{% endif %}> Ohne Taschenrechner</label>
+      {% if f.vorlesung %}<input type="hidden" name="vorlesung" value="{{ f.vorlesung }}" id="filter-vorlesung">{% endif %}
+      <noscript><input type="submit" value="Anzeigen"></noscript>
+      <a class="muted" href="{{ request.state.base }}/lernen/karten{% if f.modul %}?modul={{ f.modul }}{% endif %}">Karten verwalten
+        {%- if archived %} · {{ archived }} archiviert{% endif %}</a>
+    </form>
+  </details>
+</div>
 
-<form class="card learn-filters" method="get" action="{{ request.state.base }}/lernen" id="filters">
-  <select name="modul" aria-label="Modul">
-    <option value="">Alle Module</option>
-    {% for m in all_modules %}<option value="{{ m.id }}"{% if f.modul == m.id %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
-  </select>
-  <span class="seg" role="radiogroup" aria-label="Art">
-    {% for value, label in [("", "Alles"), ("karte", "Karten"), ("aufgabe", "Aufgaben")] %}
-    <label><input type="radio" name="art" value="{{ value }}"{% if f.art == value %} checked{% endif %}>{{ label }}</label>
-    {% endfor %}
-  </span>
-  <label class="check"><input type="checkbox" name="ohne_tr" value="1"{% if f.ohne_tr %} checked{% endif %}> Ohne Taschenrechner</label>
+<div class="learn-stats counts">
+  <span class="pill blue">Fällig <strong>{{ counts.due }}</strong></span>
+  <span class="pill ok">Neu heute <strong>{{ counts.new }}</strong>{% if counts.new_total > counts.new %}&nbsp;<span>(von {{ counts.new_total }})</span>{% endif %}</span>
+  <span class="pill grey">Gelernt <strong>{{ counts.reviewed_today }}</strong></span>
+  <span class="pill grey stack">Im Stapel <strong>{{ counts.total }}</strong></span>
   {% if f.vorlesung %}
-  <input type="hidden" name="vorlesung" value="{{ f.vorlesung }}" id="filter-vorlesung">
   <span class="pill blue">Nur {{ f.vorlesung_titel }}
-    <a href="{{ request.state.base }}/lernen?modul={{ f.modul }}" aria-label="Filter „Vorlesung“ entfernen" style="text-decoration:none">✕</a></span>
+    <a href="{{ request.state.base }}/lernen?modul={{ f.modul }}" aria-label="Filter „Vorlesung“ entfernen">✕</a></span>
   {% endif %}
-  <noscript><input type="submit" value="Anzeigen"></noscript>
-  <div class="counts muted" style="flex-basis:100%">
-    <span>Fällig <strong>{{ counts.due }}</strong></span>
-    <span>Neu heute <strong>{{ counts.new }}</strong>{% if counts.new_total > counts.new %} <span>(von {{ counts.new_total }})</span>{% endif %}</span>
-    <span>Heute gelernt <strong>{{ counts.reviewed_today }}</strong></span>
-    <span>Im Stapel <strong>{{ counts.total }}</strong></span>
-  </div>
-</form>
+</div>
 
 {% if card %}
 <div class="card learn-card">
@@ -113,29 +171,6 @@
   </div>
   <article class="notes">
     <div class="front">{{ view.front|safe }}</div>
-    {% if not demo %}
-    <div class="answer-check" id="check" data-url="{{ request.state.base }}/lernen/{{ card.id }}/antwort-pruefen"
-         data-speech-url="{{ request.state.base }}/lernen/{{ card.id }}/sprache"
-         data-prepare-url="{{ request.state.base }}/lernen/sprache/vorbereiten" data-kind="{{ card.kind }}">
-      <p class="check-label">{% if card.kind == "aufgabe" %}Rechenweg besprechen <span class="muted">– auf Papier rechnen,
-        Foto schicken, dann darüber reden (optional)</span>{% else %}Antwort besprechen <span class="muted">– antworte in
-        eigenen Worten, dann diskutiere mit Claude über deine und die Musterantwort (optional)</span>{% endif %}</p>
-      <div class="chat" id="chat" aria-live="polite"></div>
-      {% if card.kind == "aufgabe" %}
-      <div class="check-buttons" id="photo-row">
-        <label class="photo-btn"><input type="file" id="check-photo" accept="image/*" capture="environment" hidden>📷 Foto vom Rechenweg</label>
-        <button type="button" id="photo-send" disabled>Rechenweg prüfen</button>
-      </div>
-      <img id="check-preview" class="check-preview" alt="Dein Rechenweg" hidden>
-      {% endif %}
-      <div class="chat-input" id="chat-input"{% if card.kind == "aufgabe" %} hidden{% endif %}>
-        <textarea id="chat-text" rows="2" placeholder="{{ 'Frag nach oder widersprich …' if card.kind == 'aufgabe' else 'Deine Antwort in eigenen Worten …' }}"></textarea>
-        <button type="button" class="secondary mic" id="chat-mic" hidden title="Sprechen" aria-label="Antwort sprechen">🎤</button>
-        <button type="button" id="chat-send">Senden</button>
-      </div>
-      <p class="muted check-status" id="check-status"></p>
-    </div>
-    {% endif %}
     <details class="answer" id="answer">
       <summary>{{ "Lösung zeigen" if card.kind == "aufgabe" else "Antwort zeigen" }}</summary>
       <div class="back">{{ view.back|safe }}</div>
@@ -151,47 +186,92 @@
         <button name="grade" value="{{ g }}" class="g{{ g }}" data-key="{{ g }}">{{ label }}<small>{{ interval }}</small></button>
         {% endfor %}
       </form>
-      <p class="kbd-hint">Tasten 1–4 zum Bewerten</p>
+      <p class="kbd-hint">Leertaste deckt auf · Tasten 1–4 bewerten</p>
       {% endif %}
     </details>
-  </article>
-  <div class="card-actions">
-    <a href="{{ request.state.base }}/lectures/{{ card.lecture_id }}">{{ card.lecture_title }}</a>
     {% if not demo %}
-    <span class="card-manage">
-      <form method="post" action="{{ request.state.base }}/lernen/{{ card.id }}/archivieren" class="inline">
-        <input type="hidden" name="back" value="/lernen{{ query }}">
-        <button class="link" title="Kommt nicht mehr dran; unter „Karten verwalten“ wiederherstellbar">Archivieren</button>
-      </form>
-      <form method="post" action="{{ request.state.base }}/lernen/{{ card.id }}/loeschen" class="inline"
-            onsubmit="return confirm('Diese Karte endgültig löschen? Das lässt sich nicht rückgängig machen.')">
-        <input type="hidden" name="back" value="/lernen{{ query }}">
-        <button class="link danger">Löschen</button>
-      </form>
-    </span>
+    <div class="talk" id="talk">
+      {% if card.kind == "aufgabe" %}
+      <label for="check-photo" title="Rechenweg besprechen: auf Papier rechnen, Foto schicken, Claude zeigt den ersten Fehler">📷 Foto vom Rechenweg</label>
+      {% else %}
+      <button type="button" id="talk-speak" hidden title="Antwort besprechen: sprich deine Antwort, Claude vergleicht sie mit der Musterantwort">🎤 Sprechen</button>
+      <button type="button" id="talk-type" title="Antwort besprechen: tipp deine Antwort, Claude vergleicht sie mit der Musterantwort">✍︎ Tippen</button>
+      {% endif %}
+    </div>
+    <div class="answer-check" id="check" data-url="{{ request.state.base }}/lernen/{{ card.id }}/antwort-pruefen"
+         data-speech-url="{{ request.state.base }}/lernen/{{ card.id }}/sprache"
+         data-prepare-url="{{ request.state.base }}/lernen/sprache/vorbereiten" data-kind="{{ card.kind }}">
+      <div class="chat" id="chat" aria-live="polite"></div>
+      {% if card.kind == "aufgabe" %}
+      <input type="file" id="check-photo" accept="image/*" capture="environment" hidden>
+      <img id="check-preview" class="check-preview" alt="Dein Rechenweg" hidden>
+      <div class="check-buttons" id="photo-row" hidden>
+        <button type="button" id="photo-send" disabled>Rechenweg prüfen</button>
+        <span class="muted">Claude sagt dir, wo der erste Fehler steckt.</span>
+      </div>
+      {% endif %}
+      <div class="chat-input" id="chat-input" hidden>
+        <textarea id="chat-text" rows="2" placeholder="{{ 'Frag nach oder widersprich …' if card.kind == 'aufgabe' else 'Deine Antwort in eigenen Worten …' }}"></textarea>
+        <button type="button" class="secondary mic" id="chat-mic" hidden title="Sprechen" aria-label="Antwort sprechen">🎤</button>
+        <button type="button" id="chat-send">Senden</button>
+      </div>
+      <p class="muted check-status" id="check-status"></p>
+    </div>
     {% endif %}
-  </div>
+  </article>
+</div>
+<div class="under card-actions">
+  <a href="{{ request.state.base }}/lectures/{{ card.lecture_id }}">{{ card.lecture_title }} ›</a>
+  {% if not demo %}
+  <span class="card-manage">
+    <form method="post" action="{{ request.state.base }}/lernen/{{ card.id }}/archivieren" class="inline">
+      <input type="hidden" name="back" value="/lernen{{ query }}">
+      <button class="link" title="Kommt nicht mehr dran; unter „Karten verwalten“ wiederherstellbar">Archivieren</button>
+    </form>
+    <form method="post" action="{{ request.state.base }}/lernen/{{ card.id }}/loeschen" class="inline"
+          onsubmit="return confirm('Diese Karte endgültig löschen? Das lässt sich nicht rückgängig machen.')">
+      <input type="hidden" name="back" value="/lernen{{ query }}">
+      <button class="link danger">Löschen</button>
+    </form>
+  </span>
+  {% endif %}
 </div>
 {% set module_id = card.module_id %}{% set lecture_id = card.lecture_id %}{% include "_notes_assets.html" %}
 {% else %}
-<div class="card">
+<div class="card done-card">
   {% if counts.total == 0 %}
     <p style="margin:0"><strong>Noch keine Karten{% if f.modul or f.art or f.ohne_tr or f.vorlesung %} für diese Auswahl{% endif %}.</strong></p>
     <p class="muted" style="margin-bottom:0">Karteikarten und Übungsaufgaben entstehen automatisch, sobald eine Vorlesung fertige Notizen hat.</p>
-  {% elif counts.new_total and not counts.new %}
-    <p style="margin:0"><strong>Geschafft für heute.</strong></p>
+  {% else %}
+    <div class="big" aria-hidden="true">✓</div>
+    <p style="margin:10px 0 0"><strong>Geschafft für heute.</strong></p>
+    {% if counts.new_total and not counts.new %}
     <p class="muted" style="margin-bottom:0">Alle fälligen Karten sind wiederholt und das Tageslimit für neue Karten ist erreicht.
       Morgen geht es mit {{ counts.new_total }} weiteren neuen Karten weiter.</p>
-  {% else %}
-    <p style="margin:0"><strong>Geschafft für heute.</strong></p>
+    {% else %}
     <p class="muted" style="margin-bottom:0">Gerade ist nichts fällig. Die nächsten Wiederholungen kommen an den kommenden Tagen.</p>
+    {% endif %}
   {% endif %}
 </div>
 {% endif %}
 
+{% set left = counts.due + counts.new %}
+{% if counts.reviewed_today or left %}
+<div class="progress">
+  <div class="lbl"><span>Heute</span><span>{{ counts.reviewed_today }} / {{ counts.reviewed_today + left }}</span></div>
+  <div class="b"><span style="width:{{ (100 * counts.reviewed_today / (counts.reviewed_today + left))|round|int }}%"></span></div>
+</div>
+{% endif %}
+{% for p in plans %}
+<div class="progress exam">
+  <div class="lbl"><span>{{ p.name }} · Klausur {{ p.countdown }}</span><span>{{ p.seen }} / {{ p.total }}</span></div>
+  <div class="b"><span style="width:{{ (100 * p.seen / p.total)|round|int }}%"></span></div>
+</div>
+{% endfor %}
+
 {% if modules %}
-<h2>Module</h2>
-<div class="card">
+<details class="card modules-box"{% if not card %} open{% endif %}>
+  <summary>Module ({{ modules|length }})</summary>
   <table class="learn-modules">
     <thead><tr><th>Modul</th><th>Karten</th><th>Aufgaben</th><th>Fällig</th><th>Neu</th></tr></thead>
     <tbody>
@@ -201,11 +281,9 @@
     {% endfor %}
     </tbody>
   </table>
-</div>
+</details>
 {% endif %}
-
-<p class="muted"><a href="{{ request.state.base }}/lernen/karten{% if f.modul %}?modul={{ f.modul }}{% endif %}">Karten verwalten</a>
-  · alle Karten ansehen, archivieren oder löschen{% if archived %} · {{ archived }} archiviert{% endif %}</p>
+</div>
 
 <script>
   (function () {
@@ -216,6 +294,9 @@
       if (lec && ev.target.name === "modul") lec.remove();
       form.submit();
     });
+    // Filter-Menü schließt bei Klick daneben
+    var menu = document.getElementById("filter-menu");
+    document.addEventListener("click", function (ev) { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
     var answer = document.getElementById("answer");
     if (!answer) return;
     setupCheck(answer);
@@ -240,6 +321,22 @@
     var input = document.getElementById("chat-input"), field = document.getElementById("chat-text");
     var sendBtn = document.getElementById("chat-send");
     var LABELS = {richtig: "Richtig", teilweise: "Teilweise richtig", falsch: "Noch nicht richtig", unleserlich: "Nicht lesbar"};
+    var talk = document.getElementById("talk");
+
+    // Gespräch beginnt: Eingabe zeigen und die Lösung samt Bewertung unter das Gespräch schieben,
+    // damit man nach Claudes Antwort nicht nach oben scrollen muss.
+    function activate(showInput) {
+      if (!box.classList.contains("active")) {
+        box.classList.add("active");
+        box.parentNode.insertBefore(answer, box.nextSibling);
+      }
+      if (showInput) {
+        input.hidden = false;
+        if (!isTask) talk.hidden = true;
+      }
+    }
+    var typeBtn = document.getElementById("talk-type");
+    if (typeBtn) typeBtn.addEventListener("click", function () { activate(true); field.focus(); });
 
     function math(el) {
       if (!window.katex) return;
@@ -304,8 +401,13 @@
     var micBtn = document.getElementById("chat-mic");
     var canRecord = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
                     window.MediaRecorder;
+    var speakBtn = document.getElementById("talk-speak");
     if (canRecord && micBtn) {
       micBtn.hidden = false;
+      if (speakBtn) {
+        speakBtn.hidden = false;
+        speakBtn.addEventListener("click", function () { activate(true); micBtn.click(); });
+      }
       // Modell schon jetzt im Hintergrund laden, damit die erste Aufnahme nicht warten muss.
       fetch(box.dataset.prepareUrl, {method: "POST"}).catch(function () {});
       var recorder = null, chunks = [], timer = null, started = 0;
@@ -384,6 +486,8 @@
           c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
           photo = c.toDataURL("image/jpeg", 0.85);
           preview.src = photo; preview.hidden = false; photoSend.disabled = false; status.textContent = "";
+          activate(false);
+          document.getElementById("photo-row").hidden = false;
         };
         img.onerror = function () { status.textContent = "Das Foto ließ sich nicht öffnen."; };
         reader.readAsDataURL(file);
@@ -394,7 +498,7 @@
         history = [{role: "user", text: {{ photo_placeholder|tojson }}}];
         chat.innerHTML = "";
         bubble("me", '<img class="chat-photo" alt="Dein Rechenweg" src="' + photo + '">');
-        preview.hidden = true; photoSend.disabled = true;
+        preview.hidden = true; photoSend.disabled = true; document.getElementById("photo-row").hidden = true;
         send({image: photo}, null, function () { photoSend.disabled = false; input.hidden = history.length < 2; });
       });
     }

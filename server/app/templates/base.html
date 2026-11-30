@@ -14,6 +14,7 @@
             --warn:#fbbf24; --warn-soft:#3a2e17; --err:#f87171; }
   }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }  /* hidden gewinnt immer gegen display-Regeln */
   body { margin:0; background:var(--bg); color:var(--fg);
          font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   .top { background:var(--card); border-bottom:1px solid var(--line); }

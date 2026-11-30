@@ -182,3 +182,25 @@ def test_layout_navigation_and_module_tabs(client, fake_client, sample_pdf):
     # Skripte liegen jetzt unter „Materialien“, Upload führt dorthin zurück
     assert "Skript.pdf" in client.get(f"/modules/{module_id}/materialien").text
     assert "Dozenten-Materialien" not in overview
+
+
+def test_learn_page_layout(client, fake_client, sample_pdf):
+    _setup(client, fake_client, sample_pdf)
+    module_id = main.service.get_or_create_module("Lineare Algebra")
+    main.service.set_exam_date(module_id, date.today() + timedelta(days=12))
+    page = client.get("/lernen?art=karte").text
+    # Karte vor den Gesprächsknöpfen, Filter im Menü (mit Zähler für die zusätzliche Auswahl)
+    assert page.index('id="answer"') < page.index('id="talk"') < page.index('id="check"')
+    assert 'id="talk-type"' in page and 'id="talk-speak" hidden' in page
+    assert 'id="filter-menu"' in page and '<span class="n">+1</span>' in page
+    # Fortschritt: heute und bis zur Klausur
+    assert "Lineare Algebra · Klausur in 12 Tagen" in page and "0 / 3" in page
+    task = client.get("/lernen?art=aufgabe").text
+    assert '<label for="check-photo"' in task and 'id="photo-row" hidden' in task and 'id="talk-type"' not in task
+    # Nichts mehr fällig: „Geschafft“ und die Modulliste aufgeklappt
+    main.settings.new_cards_per_day = 0
+    try:
+        done = client.get("/lernen").text
+        assert "Geschafft für heute." in done and '<details class="card modules-box" open>' in done
+    finally:
+        main.settings.new_cards_per_day = 20

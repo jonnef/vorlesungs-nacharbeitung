@@ -591,6 +591,7 @@ def learn_page(request: Request, modul: str = "", art: str = "", ohne_tr: str = 
     return templates.TemplateResponse(request, "learn.html", {
         "f": f, "query": _learn_query(f), "card": card, "view": view, "nr": nr, "demo_count": demo_count,
         "counts": service.learning_counts(today, **sel), "modules": service.learning_modules(today),
+        "plans": [p for p in service.exam_plans(today) if p["total"] and (not f["modul"] or p["id"] == f["modul"])][:2],
         "all_modules": _all("SELECT id, name FROM modules ORDER BY name"),
         "archived": service.archived_count(f["modul"]), "b": _budget()})
 

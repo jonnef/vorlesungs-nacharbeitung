@@ -163,6 +163,29 @@ Transkript und Warnungen, falls Claude eine Seite oder einen Zeitstempel zitiert
 nicht gibt. Werden später weitere Skripte hochgeladen, erzeugt „Neu erstellen“ die Notizen
 mit dem neuen Material erneut (die aktualisierte Fassung landet auch wieder in iCloud).
 
+## Startseite „Heute“ und Klausurtermine
+
+Die Startseite zeigt auf einen Blick, was ansteht:
+
+- **Heute:** fällige Wiederholungen, neue Karten für heute und was du heute schon gelernt hast,
+  mit „Lernen starten“.
+- **Klausuren:** Trag auf der Modulseite den Klausurtermin ein. Dann erscheint das Modul mit
+  Countdown, Lernfortschritt (wie viele Karten schon einmal dran waren) und einem Pensum:
+  „noch 120 neu → ca. 12 pro Tag“. Das Pensum ist so gerechnet, dass alle neuen Karten bis 3 Tage
+  vor der Klausur einmal dran waren; die letzten Tage bleiben für Wiederholungen. Reicht
+  `NEW_CARDS_PER_DAY` für alle Klausuren zusammen nicht, steht dort ein Hinweis.
+- **Neue Notizen:** Vorlesungen, deren Notizen (oder deren neue Fassung) du noch nicht geöffnet hast.
+- **Braucht Aufmerksamkeit:** Aufträge mit Fehler, die auf Freigabe warten (`AUTO_SUBMIT=0`) oder
+  für die das Budget nicht reicht – mit Link dorthin, wo man sie neu anstößt.
+
+Mit Klausurtermin passt sich auch das Lernen an:
+
+- Eine Karte kommt **spätestens am Tag vor der Klausur** wieder dran, auch wenn ihr Abstand
+  eigentlich länger wäre (die Knöpfe „Gut“/„Leicht“ zeigen den gekürzten Abstand). Nach der
+  Klausur wachsen die Abstände normal weiter.
+- **Neue Karten** aus dem Modul mit der nächsten Klausur kommen zuerst dran, Module ohne Termin
+  oder mit vergangener Klausur danach.
+
 ## Lesen in der Weboberfläche
 
 - **Aufklappen:** Jeder Abschnitt (## und ###) lässt sich einklappen, dazu „Alles auf-/zuklappen“.

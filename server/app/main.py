@@ -285,14 +285,36 @@ def api_exam(module_name: str):
 
 # ---------- Weboberfläche ----------
 
+JOB_KIND_LABELS = {"notes": "Notizen", "glossary": "Glossar", "hints": "Prüfungshinweise", "cards": "Karteikarten",
+                   "cardcheck": "Karten aussortieren", "conceptmap": "Concept Map", "exam": "Klausurvorbereitung"}
+
+
+def _job_link(job: dict) -> str:
+    """Wo man einen hängenden Job sieht bzw. neu anstößt."""
+    m = job["module_id"]
+    return {"glossary": f"/modules/{m}/glossar", "hints": f"/modules/{m}/pruefungshinweise",
+            "cards": f"/lernen/karten?modul={m}", "cardcheck": f"/lernen/karten?modul={m}",
+            "conceptmap": f"/modules/{m}/concept-map", "exam": f"/modules/{m}/klausur",
+            }.get(job["kind"], f"/lectures/{job['lecture_id']}")
+
+
 @app.get("/", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
 def index(request: Request):
+    today = date.today()
     modules = _all(
         "SELECT m.*, (SELECT COUNT(*) FROM lectures l WHERE l.module_id = m.id) AS lectures,"
         " (SELECT COUNT(*) FROM scripts s WHERE s.module_id = m.id) AS scripts"
         " FROM modules m ORDER BY m.name"
     )
-    return templates.TemplateResponse(request, "index.html", {"modules": modules, "b": _budget()})
+    plans = service.exam_plans(today)
+    attention = service.jobs_needing_attention()
+    for j in attention["jobs"]:
+        j["label"], j["link"] = JOB_KIND_LABELS.get(j["kind"], j["kind"]), _job_link(j)
+    new_per_day = sum(p["new_per_day"] for p in plans)
+    return templates.TemplateResponse(request, "index.html", {
+        "modules": modules, "b": _budget(), "today": today, "counts": service.learning_counts(today),
+        "plans": plans, "plan_new_per_day": new_per_day, "new_cards_per_day": settings.new_cards_per_day,
+        "unread": service.unread_notes(), "attention": attention})
 
 
 @app.post("/modules", dependencies=[Depends(web_auth)])
@@ -323,7 +345,21 @@ def module_page(request: Request, module_id: int):
         "hint_count": len(service.module_hints(module_id)),
         "hints_status": service.hints_status(module_id),
         "cards_status": service.cards_status(module_id),
+        "plan": next((p for p in service.exam_plans(date.today()) if p["id"] == module_id), None),
         "conceptmap": service.module_conceptmap(module_id)})
+
+
+@app.post("/modules/{module_id}/klausurtermin", dependencies=[Depends(web_auth)])
+def set_exam_date(request: Request, module_id: int, exam_date: str = Form(""), entfernen: str = Form(""),
+                  back: str = Form("")):
+    _get("SELECT id FROM modules WHERE id = ?", module_id)
+    try:
+        value = date.fromisoformat(exam_date.strip()) if exam_date.strip() and not entfernen else None
+    except ValueError as e:
+        raise HTTPException(400, "Ungültiges Datum (erwartet JJJJ-MM-TT).") from e
+    service.set_exam_date(module_id, value)
+    safe = back.startswith("/") and not back.startswith("//")
+    return _redirect(request, back if safe else f"/modules/{module_id}")
 
 
 @app.get("/modules/{module_id}/suche", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
@@ -497,7 +533,7 @@ def learn_page(request: Request, modul: str = "", art: str = "", ohne_tr: str = 
         front, back = cards.card_markdown(card, variant)
         view = {"front": render_notes(front), "back": render_notes(back), "variant": variant_index + 1,
                 "variants": len(card["variants"]),
-                "grades": [(g, label, cards.interval_label(cards.schedule(card, g, today)["interval_days"]))
+                "grades": [(g, label, cards.due_label(cards.schedule(card, g, today, service.exam_date(card)), today))
                            for g, label in cards.GRADES.items()]}
     return templates.TemplateResponse(request, "learn.html", {
         "f": f, "query": _learn_query(f), "card": card, "view": view, "nr": nr, "demo_count": demo_count,
@@ -741,6 +777,8 @@ def lecture_page(request: Request, lecture_id: int):
     notes_html = render_notes(notes["notes_md"]) if notes else None
     warnings = json.loads(notes["warnings_json"]) if notes and notes.get("warnings_json") else []
     segments = json.loads(lec.pop("segments_json"))
+    if notes and not settings.demo_mode:
+        service.mark_notes_read(lecture_id, notes["id"])
     return templates.TemplateResponse(request, "lecture.html", {
         "lec": lec, "job": job, "notes": notes, "notes_html": notes_html, "warnings": warnings,
         "newer_pending": bool(job and notes and job["id"] != notes["id"]),

@@ -352,10 +352,33 @@ mit aufklappbarer Antwort und einer Checkliste zum Abhaken.
   als `Studium/<Modul>/Klausurvorbereitung.md` in iCloud ab.
 - Kosten: je nach Anzahl der Vorlesungen etwa 0,20–0,60 $ pro Fassung (Batch-Preise).
 
+## Als App aufs Handy (Home-Bildschirm)
+
+Die Weboberfläche lässt sich wie eine App installieren – mit Icon, im Vollbild ohne Browserleiste und
+mit Lernen ohne Verbindung. Voraussetzung ist HTTPS (siehe „HTTPS über Tailscale“ unten); über
+`http://<IP>:8000` klappt nur das Icon, nicht der Offline-Teil.
+
+- **iPhone/iPad:** die HTTPS-Adresse in **Safari** öffnen → Teilen → „Zum Home-Bildschirm“.
+- **Android:** in Chrome → Menü → „App installieren“.
+
+**Offline:**
+
+- Jede Seite, die du angesehen hast, bleibt gespeichert und ist ohne Netz lesbar (Notizen, Glossar,
+  Klausurvorbereitung …), ebenso angesehene Folienbilder. Oben erscheint dann „Offline · gespeicherte
+  Ansicht“. Mit Netz kommt immer die frische Fassung; reagiert der Pi 5 Sekunden lang nicht, zeigt die App
+  die gespeicherte.
+- **Lernen ohne Verbindung:** Beim Öffnen von „Heute“ oder „Lernen“ speichert die App im Hintergrund ein
+  Lernpaket – heute und morgen fällige Wiederholungen plus die neuen Karten des Tages (höchstens 150).
+  Ohne Netz zeigt „Lernen“ diese Karten; die Bewertungen bleiben auf dem Gerät und werden automatisch
+  übertragen, sobald der Pi wieder erreichbar ist (mit dem Tag, an dem du gelernt hast; doppelt
+  übertragene zählen nicht doppelt). Besprechen mit Claude, Sprechen und Folien gehen nur online.
+- iOS löscht gespeicherte Daten einer Web-App, wenn sie mehrere Wochen nicht geöffnet wurde – noch nicht
+  übertragene Bewertungen also nicht ewig liegen lassen.
+
 ## HTTPS über Tailscale (optional)
 
-Über `http://<IP>:8000` funktioniert alles außer dem Mikrofon-Knopf beim Lernen – Browser geben
-das Mikrofon nur auf HTTPS-Seiten frei. Mit Tailscale bekommt der Pi eine HTTPS-Adresse mit
+Über `http://<IP>:8000` funktioniert alles außer dem Mikrofon-Knopf beim Lernen und dem Offline-Teil der
+App – Browser geben beides nur auf HTTPS-Seiten frei. Mit Tailscale bekommt der Pi eine HTTPS-Adresse mit
 gültigem Zertifikat, erreichbar nur in deinem Tailnet:
 
 1. In der Tailscale-Verwaltung unter **DNS** „MagicDNS“ und „HTTPS Certificates“ einschalten.

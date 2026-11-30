@@ -155,13 +155,16 @@ CREATE TABLE IF NOT EXISTS cards (
     created_at TEXT NOT NULL
 );
 
+-- client_id: Kennung einer offline gelernten Bewertung (vom Gerät), damit ein erneuter Abgleich
+-- sie nicht doppelt zählt.
 CREATE TABLE IF NOT EXISTS card_reviews (
     id INTEGER PRIMARY KEY,
     card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     grade INTEGER NOT NULL,
     first INTEGER NOT NULL,
     reviewed_on TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    client_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS usage_log (
@@ -212,6 +215,10 @@ class Database:
                 conn.execute(
                     "UPDATE lectures SET read_job_id = (SELECT MAX(id) FROM jobs WHERE lecture_id = lectures.id"
                     " AND kind = 'notes' AND status = 'done' AND notes_md IS NOT NULL)")
+        if "client_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(card_reviews)")}:
+            conn.execute("ALTER TABLE card_reviews ADD COLUMN client_id TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS card_reviews_client_id ON card_reviews (client_id)"
+                     " WHERE client_id IS NOT NULL")
         card_cols = {r["name"] for r in conn.execute("PRAGMA table_info(cards)")}
         for col, typ in (("deleted_at", "TEXT"), ("checked_at", "TEXT"), ("archive_reason", "TEXT"),
                          ("kept", "INTEGER NOT NULL DEFAULT 0")):

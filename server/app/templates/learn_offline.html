@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}Lernen (offline){% endblock %}
+{% block content %}
+<style>
+  .off-wrap { max-width:720px; margin:0 auto; }
+  .off-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .off-head h1 { margin:0; }
+  .off-status { font-size:14px; color:var(--muted); margin:8px 0 14px; display:flex; flex-wrap:wrap; gap:6px; }
+  .off-status .pill.grey { background:var(--soft); color:var(--muted); }
+  .off-card { border-radius:18px; padding:22px 20px; box-shadow:0 6px 24px rgba(28,25,23,.06); margin-top:0; }
+  .off-meta { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; font-size:14px; color:var(--muted); margin-bottom:10px; }
+  .badge { font-size:12px; padding:1px 9px; border-radius:99px; border:1px solid currentColor; white-space:nowrap; }
+  .badge.karte { color:var(--accent); } .badge.aufgabe { color:#7c3aed; } .badge.calc { color:var(--warn); }
+  .off-card .front { font-size:1.2em; font-weight:600; line-height:1.45; }
+  .off-card .front > :first-child { margin-top:0; }
+  .off-card .back { border-top:1px dashed var(--line); padding-top:12px; margin-top:16px; }
+  .reveal { display:block; width:100%; margin-top:18px; padding:13px; border-radius:12px; font-size:16px; font-weight:600; }
+  @media (prefers-color-scheme: dark) { .reveal { background:#1d4ed8; border-color:#1d4ed8; } }
+  .grades { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-top:16px; }
+  .grades button { display:flex; flex-direction:column; align-items:center; padding:8px 4px; line-height:1.3; }
+  .grades button small { font-size:12px; opacity:.85; font-weight:400; }
+  .grades .g1 { background:var(--err); border-color:var(--err); }
+  .grades .g2 { background:var(--warn); border-color:var(--warn); }
+  .grades .g3 { background:var(--ok); border-color:var(--ok); }
+  @media (prefers-color-scheme: dark) { .grades button { color:#1c1917; } }
+  .off-empty { text-align:center; padding:28px 20px; }
+  .off-empty .big { font-size:34px; line-height:1; }
+  .off-note { font-size:13px; color:var(--muted); margin:14px 4px 0; }
+</style>
+
+<div class="off-wrap">
+  <div class="off-head">
+    <h1>Lernen</h1>
+    <span class="pill warn" id="off-mode">Ohne Verbindung</span>
+  </div>
+  <div class="off-status" id="off-status"></div>
+  <div id="off-main"></div>
+  <p class="off-note">Hier lernst du mit den Karten, die zuletzt beim Öffnen von „Heute“ oder „Lernen“ gespeichert wurden.
+    Deine Bewertungen bleiben auf diesem Gerät, bis wieder eine Verbindung zum Pi da ist – dann werden sie
+    automatisch übertragen. Besprechen mit Claude, Sprechen und Folien gehen nur online.</p>
+</div>
+
+<link rel="stylesheet" href="{{ request.state.base }}/static/vendor/katex/katex.min.css">
+<script src="{{ request.state.base }}/static/vendor/katex/katex.min.js"></script>
+<script>
+(function () {
+  function start() {
+    var VL = window.VL, main = document.getElementById("off-main"), statusEl = document.getElementById("off-status");
+    var pkg = VL.read(VL.PACKAGE, null), session = [], current = null, revealed = false, done = 0;
+
+    function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+    function math(el) {
+      if (!window.katex) return;
+      el.querySelectorAll(".math").forEach(function (m) {
+        try { katex.render(m.textContent, m, {displayMode: m.classList.contains("block"), throwOnError: false}); } catch (e) {}
+      });
+    }
+    function fmtStand(iso) {
+      if (!iso) return "–";
+      var d = new Date(iso);
+      return ("0" + d.getDate()).slice(-2) + "." + ("0" + (d.getMonth() + 1)).slice(-2) + ". " +
+             ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    }
+
+    // Was heute dran ist: fällige Wiederholungen (Datum auf diesem Gerät) und neue Karten.
+    // Schon offline bewertete Karten kommen nicht noch einmal – außer nach „Nochmal“.
+    function build() {
+      var today = VL.localDate(), graded = {};
+      VL.queue().forEach(function (q) { graded[q.karte] = q.note; });
+      session = ((pkg && pkg.karten) || []).filter(function (c) {
+        if (graded[c.id] && graded[c.id] > 1) return false;
+        return c.neu || (c.faellig && c.faellig <= today);
+      });
+      // „Nochmal“-Karten ans Ende
+      session.sort(function (a, b) { return (graded[a.id] === 1) - (graded[b.id] === 1); });
+    }
+
+    function renderStatus() {
+      var pending = VL.queue().length, online = navigator.onLine;
+      document.getElementById("off-mode").textContent = online ? "Verbindung da" : "Ohne Verbindung";
+      document.getElementById("off-mode").className = "pill " + (online ? "ok" : "warn");
+      statusEl.innerHTML =
+        '<span class="pill blue">Noch <strong>' + session.length + '</strong></span>' +
+        '<span class="pill grey">Gelernt <strong>' + done + '</strong></span>' +
+        (pending ? '<span class="pill warn">' + pending + ' Bewertung' + (pending === 1 ? "" : "en") + ' warten auf Abgleich</span>'
+                 : '<span class="pill ok">Alles abgeglichen</span>') +
+        '<span class="pill grey">Stand ' + esc(fmtStand(pkg && pkg.stand)) + '</span>';
+    }
+
+    function show() {
+      renderStatus();
+      current = session[0] || null;
+      revealed = false;
+      if (!current) {
+        var pending = VL.queue().length;
+        main.innerHTML = '<div class="card off-empty"><div class="big" aria-hidden="true">' + (pkg ? "✓" : "⇣") + '</div>' +
+          (pkg ? '<p style="margin:10px 0 0"><strong>Alles Gespeicherte gelernt.</strong></p>' +
+                 '<p class="muted" style="margin-bottom:0">' + (pending ? "Deine Bewertungen werden übertragen, sobald wieder eine Verbindung da ist."
+                                                                       : "Mit Verbindung geht es unter „Lernen“ weiter.") + "</p>"
+               : '<p style="margin:10px 0 0"><strong>Noch keine Karten gespeichert.</strong></p>' +
+                 '<p class="muted" style="margin-bottom:0">Öffne „Heute“ oder „Lernen“ einmal mit Verbindung – dann werden die Karten für unterwegs gespeichert.</p>') +
+          (navigator.onLine ? '<p style="margin:14px 0 0"><a href="' + VL.base + '/lernen">Zu „Lernen“ (online)</a></p>' : "") +
+          "</div>";
+        return;
+      }
+      var c = current;
+      main.innerHTML =
+        '<div class="card off-card"><div class="off-meta">' +
+          '<span class="badge ' + esc(c.art) + '">' + (c.art === "aufgabe" ? "Aufgabe" : "Karteikarte") + "</span>" +
+          (c.taschenrechner ? '<span class="badge calc">Taschenrechner</span>' : "") +
+          (c.varianten > 1 ? '<span class="badge">Variante ' + c.variante + "/" + c.varianten + "</span>" : "") +
+          "<span>" + esc(c.modul) + (c.thema ? " · " + esc(c.thema) : "") + "</span></div>" +
+        '<article class="notes"><div class="front">' + c.vorderseite + "</div>" +
+        '<button type="button" class="reveal" id="off-reveal">' + (c.art === "aufgabe" ? "Lösung zeigen" : "Antwort zeigen") + "</button>" +
+        '<div class="back" id="off-back" hidden>' + c.rueckseite +
+          '<div class="grades">' + c.noten.map(function (n) {
+            return '<button type="button" class="g' + n.note + '" data-note="' + n.note + '">' + esc(n.text) +
+                   "<small>" + esc(n.abstand) + "</small></button>";
+          }).join("") + "</div></div></article></div>";
+      math(main);
+      document.getElementById("off-reveal").addEventListener("click", reveal);
+      main.querySelectorAll("[data-note]").forEach(function (b) {
+        b.addEventListener("click", function () { grade(Number(b.dataset.note)); });
+      });
+    }
+
+    function reveal() {
+      if (!current || revealed) return;
+      revealed = true;
+      document.getElementById("off-reveal").hidden = true;
+      document.getElementById("off-back").hidden = false;
+    }
+
+    function grade(note) {
+      if (!current || !revealed) return;
+      if (!VL.enqueue(current.id, note)) {
+        alert("Die Bewertung ließ sich auf diesem Gerät nicht speichern (Speicher voll?).");
+        return;
+      }
+      done += 1;
+      var card = session.shift();
+      if (note === 1) {
+        // kommt in dieser Runde noch einmal; die Abstände auf den Knöpfen gelten dann nicht mehr
+        card.noten = card.noten.map(function (n) { return { note: n.note, text: n.text, abstand: "" }; });
+        session.push(card);
+      }
+      show();
+      VL.sync();
+    }
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.target.closest("input, select, textarea") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (!revealed && (ev.key === " " || ev.key === "Enter")) { ev.preventDefault(); reveal(); return; }
+      if (revealed && /^[1-4]$/.test(ev.key)) { ev.preventDefault(); grade(Number(ev.key)); }
+    });
+    document.addEventListener("vl-sync", renderStatus);
+    window.addEventListener("online", renderStatus);
+    window.addEventListener("offline", renderStatus);
+
+    build();
+    show();
+    // Mit Verbindung: Paket auffrischen (falls nichts gespeichert ist oder es veraltet ist)
+    if (navigator.onLine && !VL.demo) {
+      VL.refreshPackage(!pkg).then(function (fresh) {
+        if (fresh && fresh !== pkg && !done) { pkg = fresh; build(); show(); }
+      });
+    }
+  }
+  if (window.VL) start(); else document.addEventListener("DOMContentLoaded", start);
+})();
+</script>
+{% endblock %}

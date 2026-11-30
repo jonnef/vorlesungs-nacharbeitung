@@ -13,7 +13,7 @@ from urllib.parse import quote, urlencode
 
 import anthropic
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -594,6 +594,94 @@ def learn_page(request: Request, modul: str = "", art: str = "", ohne_tr: str = 
         "plans": [p for p in service.exam_plans(today) if p["total"] and (not f["modul"] or p["id"] == f["modul"])][:2],
         "all_modules": _all("SELECT id, name FROM modules ORDER BY name"),
         "archived": service.archived_count(f["modul"]), "b": _budget()})
+
+
+# ---------- Web-App (PWA): Installieren, offline lesen und lernen ----------
+
+@app.get("/manifest.webmanifest")
+def manifest(request: Request):
+    """Macht die Seite installierbar („Zum Home-Bildschirm“). Pfade relativ – funktioniert auch unter /vorlesungen."""
+    return JSONResponse({
+        "name": "Vorlesungs-Nacharbeitung", "short_name": "Vorlesungen", "lang": "de",
+        "start_url": "./", "scope": "./", "display": "standalone",
+        "background_color": "#f7f7f5", "theme_color": "#2563eb",
+        "icons": [{"src": "static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                  {"src": "static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                  {"src": "static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+    }, media_type="application/manifest+json")
+
+
+SW_PATH = Path(__file__).parent / "static" / "sw.js"
+
+
+@app.get("/sw.js")
+def service_worker(request: Request):
+    """Service Worker unter dem Basis-Pfad, damit er für die ganze App gilt. Die Version hängt am Inhalt
+    der mitgelieferten Dateien – nach einem Update lädt das Handy sie einmal neu."""
+    js = SW_PATH.read_text(encoding="utf-8").replace("__BASE__", request.state.base).replace("__VERSION__", _asset_version())
+    return Response(js, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": request.state.base + "/"})
+
+
+_ASSET_VERSION: str | None = None
+
+
+def _asset_version() -> str:
+    global _ASSET_VERSION
+    if _ASSET_VERSION is None:
+        import hashlib
+        h = hashlib.sha256()
+        static = Path(__file__).parent / "static"
+        for f in sorted(static.rglob("*")):
+            if f.is_file():
+                h.update(f.relative_to(static).as_posix().encode())
+                h.update(str(f.stat().st_size).encode())
+        h.update(SW_PATH.read_bytes())
+        _ASSET_VERSION = h.hexdigest()[:12]
+    return _ASSET_VERSION
+
+
+templates.env.globals["asset_version"] = _asset_version
+
+
+def _offline_card(card: dict, today: date) -> dict:
+    variant_index, variant = cards.variant_for(card)
+    front, back = cards.card_markdown(card, variant)
+    exam_date = service.exam_date(card)
+    return {
+        "id": card["id"], "art": card["kind"], "modul": card["module_name"], "modul_id": card["module_id"],
+        "thema": card["topic"], "vorlesung": card["lecture_title"], "vorlesung_id": card["lecture_id"],
+        "taschenrechner": bool(card["calculator"]), "neu": card["last_reviewed"] is None,
+        "faellig": card["due"], "variante": variant_index + 1, "varianten": len(card["variants"]),
+        "vorderseite": render_notes(front), "rueckseite": render_notes(back),
+        "noten": [{"note": g, "text": label,
+                   "abstand": cards.due_label(cards.schedule(card, g, today, exam_date), today)}
+                  for g, label in cards.GRADES.items()],
+    }
+
+
+@app.get("/lernen/offline.json", dependencies=[Depends(web_auth)])
+def learn_offline_data():
+    """Lernpaket für unterwegs: wird beim Öffnen von „Lernen“ im Browser gespeichert."""
+    today = date.today()
+    return {"stand": datetime.now().isoformat(timespec="seconds"), "heute": today.isoformat(),
+            "karten": [_offline_card(c, today) for c in service.offline_cards(today)]}
+
+
+class SyncIn(BaseModel):
+    bewertungen: list[dict] = []
+
+
+@app.post("/lernen/sync", dependencies=[Depends(web_auth)])
+def learn_sync(body: SyncIn):
+    """Offline gesammelte Bewertungen übernehmen (doppelt geschickte werden erkannt)."""
+    return service.sync_reviews(body.bewertungen[:1000])
+
+
+@app.get("/lernen/offline", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+def learn_offline_page(request: Request):
+    """Lernen ohne Verbindung – der Service Worker zeigt diese Seite, wenn das Netz fehlt."""
+    return templates.TemplateResponse(request, "learn_offline.html", {"b": _budget()})
 
 
 @app.post("/lernen/{card_id}/bewerten", dependencies=[Depends(web_auth)])

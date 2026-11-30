@@ -2,8 +2,19 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}Vorlesungen{% endblock %}</title>
+<link rel="manifest" href="{{ request.state.base }}/manifest.webmanifest">
+<link rel="icon" href="{{ request.state.base }}/static/icons/icon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="{{ request.state.base }}/static/icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vorlesungen">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#292524" media="(prefers-color-scheme: dark)">
+<script src="{{ request.state.base }}/static/app.js?v={{ asset_version() }}" defer
+        data-base="{{ request.state.base }}" data-demo="{{ '1' if demo else '0' }}"></script>
 <style>
   :root { --bg:#f7f7f5; --fg:#1c1917; --muted:#78716c; --card:#fff; --line:#e7e5e4; --soft:#f1f0ee;
           --accent:#2563eb; --accent-soft:#eff4ff; --ok:#15803d; --ok-soft:#ecf8f0;
@@ -17,7 +28,10 @@
   [hidden] { display:none !important; }  /* hidden gewinnt immer gegen display-Regeln */
   body { margin:0; background:var(--bg); color:var(--fg);
          font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  .top { background:var(--card); border-bottom:1px solid var(--line); }
+  .top { background:var(--card); border-bottom:1px solid var(--line); padding-top:env(safe-area-inset-top); }
+  .offline-banner { background:var(--warn-soft); color:var(--warn); font-size:14px; font-weight:600; text-align:center;
+                    padding:6px 16px; border-bottom:1px solid var(--line); }
+  .offline-banner a { color:inherit; }
   .top .in { max-width:1080px; margin:0 auto; padding:0 16px; height:56px; display:flex; align-items:center; gap:24px; }
   .brand { font-weight:700; color:var(--fg); display:flex; align-items:center; gap:8px; text-decoration:none; }
   .brand .logo { width:26px; height:26px; border-radius:7px; background:var(--accent); color:#fff; display:grid;
@@ -205,6 +219,8 @@
     {{ "%.2f"|format(b.spent)|replace(".", ",") }} / {{ "%.0f"|format(b.budget) }} USD</a>
   {% endif %}
 </div></div>
+<div class="offline-banner" id="offline-banner" hidden role="status">Offline · gespeicherte Ansicht ·
+  <a href="{{ request.state.base }}/lernen/offline">Offline lernen</a></div>
 <nav class="tabbar" aria-label="Hauptnavigation">
   <a href="{{ request.state.base }}/"{% if section == "heute" %} class="on"{% endif %}><span class="i" aria-hidden="true">☀︎</span>Heute</a>
   <a href="{{ request.state.base }}/module"{% if section == "module" %} class="on"{% endif %}><span class="i" aria-hidden="true">▦</span>Module</a>

@@ -77,7 +77,7 @@ def test_glossary_from_existing_notes_and_growth(client, fake_client, sample_pdf
 
     page = client.get("/modules/1/glossar")
     assert page.status_code == 200 and "Eigenwert" in page.text and 'class="math block"' in page.text
-    assert "2 Einträge" in client.get("/modules/1").text
+    assert "Glossar: 2 Einträge" in client.get("/modules/1").text
     assert "(Glossar)" in client.get("/kosten").text
     assert client.get("/modules/1/glossar.md").headers["content-disposition"].startswith("attachment")
 

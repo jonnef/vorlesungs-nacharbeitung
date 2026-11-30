@@ -5,7 +5,7 @@
   .today-head .stats { display:flex; flex-wrap:wrap; gap:4px 18px; font-size:15px; }
   .today-head .stats strong { font-size:1.4em; font-variant-numeric:tabular-nums; }
   .today-head .go { margin-left:auto; }
-  a.button { display:inline-block; padding:8px 16px; border-radius:8px; background:var(--accent); color:#fff;
+  .today-head a.button { display:inline-block; padding:8px 16px; border-radius:8px; background:var(--accent); color:#fff;
              text-decoration:none; font-weight:600; }
   .exam { display:grid; grid-template-columns:1fr auto; gap:2px 12px; padding:10px 0; border-bottom:1px solid var(--line); }
   .exam:last-child { border-bottom:0; }
@@ -100,25 +100,9 @@
 <p class="muted">{{ attention.running }} Auftrag/Aufträge laufen gerade bei Anthropic.</p>
 {% endif %}
 
-<h2>Module</h2>
-<div class="card">
-  {% if modules %}
-  <table>
-    <tr><th>Modul</th><th>Skripte</th><th>Vorlesungen</th><th>Klausur</th></tr>
-    {% for m in modules %}
-    <tr><td><a href="{{ request.state.base }}/modules/{{ m.id }}">{{ m.name }}</a></td><td>{{ m.scripts }}</td><td>{{ m.lectures }}</td>
-      <td class="muted">{% if m.exam_date %}{{ m.exam_date[8:10] }}.{{ m.exam_date[5:7] }}.{{ m.exam_date[:4] }}{% else %}–{% endif %}</td></tr>
-    {% endfor %}
-  </table>
-  {% else %}
-  <p class="muted">Noch keine Module. Lege eins an – oder lege auf dem Mac einen Ordner unter
-  <code>Studium/Vorlesungen/</code> an und leg ein Video hinein, dann erscheint es hier automatisch.</p>
-  {% endif %}
-</div>
-{% if not demo %}
-<form method="post" action="{{ request.state.base }}/modules" class="card">
-  <input type="text" name="name" placeholder="Neues Modul, z. B. Analysis II" required>
-  <input type="submit" value="Anlegen">
-</form>
+{% if not has_modules %}
+<div class="card"><p class="muted" style="margin:0">Noch keine Module. <a href="{{ request.state.base }}/module">Leg eins an</a> –
+  oder lege auf dem Mac einen Ordner unter <code>Studium/Vorlesungen/</code> an und leg ein Video hinein,
+  dann erscheint es automatisch.</p></div>
 {% endif %}
 {% endblock %}

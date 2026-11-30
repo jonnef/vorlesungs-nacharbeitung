@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Notizen neu erstellen – {{ module.name }}{% endblock %}
 {% block content %}
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ module.id }}">{{ module.name }}</a></p>
-<h1>Alle Notizen neu erstellen</h1>
+{% set tab = "" %}{% include "_module_nav.html" %}
+<h2>Alle Notizen neu erstellen</h2>
 
 <div class="card">
   {% if plan.todo %}

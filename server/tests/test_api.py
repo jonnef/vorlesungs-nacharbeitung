@@ -106,7 +106,8 @@ def test_api_error_shows_reason(client, fake_client):
 def test_forwarded_prefix_for_caddy_subpath(client):
     headers = {"X-Forwarded-Prefix": "/vorlesungen"}
     page = client.get("/", headers=headers).text
-    assert 'href="/vorlesungen/kosten"' in page and 'action="/vorlesungen/modules"' in page
+    assert 'href="/vorlesungen/kosten"' in page and 'href="/vorlesungen/module"' in page
+    assert 'action="/vorlesungen/modules"' in client.get("/module", headers=headers).text
     r = client.post("/modules", data={"name": "Analysis"}, headers=headers, follow_redirects=False)
     assert r.headers["location"].startswith("/vorlesungen/modules/")
     # Ohne Header (direkt über Port 8000) bleibt alles wie bisher

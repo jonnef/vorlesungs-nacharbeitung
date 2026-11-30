@@ -1,0 +1,17 @@
+{# Kopf aller Modulseiten: Brotkrumen, Modulname mit Klausur-Countdown, Reiter. Erwartet `module` und `tab`. #}
+{% set countdown = exam_countdown(module.exam_date) %}
+<div class="crumb"><a href="{{ request.state.base }}/module">Module</a> ›</div>
+<div class="titlerow">
+  <h1><a href="{{ request.state.base }}/modules/{{ module.id }}" class="plain">{{ module.name }}</a></h1>
+  {% if countdown %}<span class="pill {{ 'warn' if countdown.days <= 14 else 'blue' }}">⏱ Klausur {{ countdown.label }}
+    · {{ module.exam_date[8:10] }}.{{ module.exam_date[5:7] }}.</span>{% endif %}
+</div>
+<nav class="tabs" aria-label="Bereiche des Moduls">
+  {% for key, label, path in [("uebersicht", "Übersicht", ""), ("glossar", "Glossar", "/glossar"),
+                                ("conceptmap", "Concept Map", "/concept-map"),
+                                ("hinweise", "Prüfungshinweise", "/pruefungshinweise"),
+                                ("klausur", "Klausurvorbereitung", "/klausur"),
+                                ("materialien", "Materialien", "/materialien")] %}
+  <a href="{{ request.state.base }}/modules/{{ module.id }}{{ path }}"{% if tab == key %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>

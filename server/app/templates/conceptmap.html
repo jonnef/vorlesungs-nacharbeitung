@@ -28,8 +28,7 @@
   .cm-list li { margin:.3em 0; }
 </style>
 
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ module.id }}">{{ module.name }}</a></p>
-<h1>Concept Map</h1>
+{% set tab = "conceptmap" %}{% include "_module_nav.html" %}
 
 {% set latest = data.latest %}
 {% set running = latest and latest.status in ("estimated", "blocked", "submitted") %}

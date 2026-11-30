@@ -152,3 +152,33 @@ def test_migration_adds_columns(tmp_path):
     with db.connect() as c:
         assert c.execute("SELECT exam_date FROM modules").fetchone()[0] is None
         assert [r[0] for r in c.execute("SELECT read_job_id FROM lectures ORDER BY id")] == [7, None]
+
+
+def test_layout_navigation_and_module_tabs(client, fake_client, sample_pdf):
+    _setup(client, fake_client, sample_pdf)
+    module_id = main.service.get_or_create_module("Lineare Algebra")
+    main.service.set_exam_date(module_id, date.today() + timedelta(days=12))
+
+    # Hauptnavigation: aktiver Bereich und Zahl der heute zu lernenden Karten
+    home = client.get("/").text
+    assert 'href="/" class="on"' in home and '<span class="count" aria-label="3 zu lernen">3</span>' in home
+    modules = client.get("/module").text
+    assert 'href="/module" class="on"' in modules and "Lineare Algebra" in modules and "Klausur in 12 Tagen" in modules
+
+    # Alle Modulseiten haben denselben Kopf mit Reitern; der passende Reiter ist markiert
+    for path, label in (("", "Übersicht"), ("/glossar", "Glossar"), ("/concept-map", "Concept Map"),
+                        ("/pruefungshinweise", "Prüfungshinweise"), ("/klausur", "Klausurvorbereitung"),
+                        ("/materialien", "Materialien")):
+        page = client.get(f"/modules/{module_id}{path}").text
+        assert f'href="/modules/{module_id}{path}" class="on" aria-current="page">{label}</a>' in page, path
+        assert "⏱ Klausur in 12 Tagen" in page and 'href="/module" class="on"' in page
+
+    overview = client.get(f"/modules/{module_id}").text
+    assert "Lernen starten" in overview and "3 Karten" in overview and "NEU" in overview
+    lecture_id = main.service.unread_notes()[0]["id"]
+    client.get(f"/lectures/{lecture_id}")
+    assert "NEU" not in client.get(f"/modules/{module_id}").text
+
+    # Skripte liegen jetzt unter „Materialien“, Upload führt dorthin zurück
+    assert "Skript.pdf" in client.get(f"/modules/{module_id}/materialien").text
+    assert "Dozenten-Materialien" not in overview

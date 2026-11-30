@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Glossar {{ module.name }}{% endblock %}
 {% block content %}
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ module.id }}">{{ module.name }}</a></p>
-<h1>Glossar</h1>
+{% set tab = "glossar" %}{% include "_module_nav.html" %}
 <p class="muted">{{ groups|length }} Einträge aus {{ status.lectures }} Vorlesungen
   {%- if status.pending %} · {{ status.pending }} Vorlesung(en) werden noch ausgewertet{% endif %}
   {%- if groups %} · <a href="{{ request.state.base }}/modules/{{ module.id }}/glossar.md">Markdown herunterladen</a>{% endif %}</p>

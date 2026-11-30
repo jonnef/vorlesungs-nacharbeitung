@@ -113,7 +113,7 @@ def test_cards_flow(client, fake_client, sample_pdf):
     with svc.db.connect() as conn:
         rows = conn.execute("SELECT id, last_reviewed FROM cards ORDER BY id").fetchall()
     assert len(rows) == 3 and {r["id"] for r in rows if r["last_reviewed"]} == {first["id"], task["id"]}
-    assert "3 Karteikarten und Aufgaben" in client.get("/modules/1").text
+    assert "von 3 Karten schon einmal gelernt" in client.get("/modules/1").text
 
     # Löschen: verschwindet überall und entsteht bei einer neuen Fassung nicht wieder
     new_card = next(c for c in svc.list_cards() if not c["last_reviewed"])
@@ -124,7 +124,7 @@ def test_cards_flow(client, fake_client, sample_pdf):
     client.post(f"/lectures/{lecture_id}/jobs")
     _finish_notes_and_cards(fake_client)
     assert len(svc.list_cards()) == 2
-    assert "2 Karteikarten und Aufgaben" in client.get("/modules/1").text
+    assert "von 2 Karten schon einmal gelernt" in client.get("/modules/1").text
 
 
 def test_new_card_limit(client, fake_client, sample_pdf):

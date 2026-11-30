@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Module{% endblock %}
+{% block content %}
+<h1>Module</h1>
+{% if modules %}
+<div class="list" style="margin-top:20px">
+  {% for m in modules %}
+  {% set countdown = exam_countdown(m.exam_date) %}
+  <a class="row" href="{{ request.state.base }}/modules/{{ m.id }}">
+    <span class="t">{{ m.name }}<small>{{ m.lectures }} Vorlesung{{ "" if m.lectures == 1 else "en" }} · {{ m.scripts }} Skript{{ "" if m.scripts == 1 else "e" }}</small></span>
+    <span class="m">{% if countdown %}<span class="pill {{ 'warn' if countdown.days <= 14 else 'blue' }}">Klausur {{ countdown.label }}</span>{% endif %}</span>
+    <span class="m">{% if m.todo %}{{ m.todo }} zu lernen{% endif %}</span>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card"><p class="muted" style="margin:0">Noch keine Module. Lege eins an – oder lege auf dem Mac einen Ordner unter
+  <code>Studium/Vorlesungen/</code> an und leg ein Video hinein, dann erscheint es hier automatisch.</p></div>
+{% endif %}
+{% if not demo %}
+<form method="post" action="{{ request.state.base }}/modules" class="card" style="display:flex;gap:8px;flex-wrap:wrap">
+  <input type="text" name="name" placeholder="Neues Modul, z. B. Analysis II" required style="flex:1 1 220px">
+  <input type="submit" value="Anlegen">
+</form>
+{% endif %}
+{% endblock %}

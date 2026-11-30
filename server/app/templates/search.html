@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Suche – {{ module.name }}{% endblock %}
 {% block content %}
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ module.id }}">{{ module.name }}</a></p>
-<h1>Suche</h1>
+{% set tab = "" %}{% include "_module_nav.html" %}
+<h2>Suche</h2>
 {% include "_search_form.html" %}
 
 {% if searched %}

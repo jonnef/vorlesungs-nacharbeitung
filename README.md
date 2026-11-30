@@ -163,13 +163,22 @@ Transkript und Warnungen, falls Claude eine Seite oder einen Zeitstempel zitiert
 nicht gibt. Werden später weitere Skripte hochgeladen, erzeugt „Neu erstellen“ die Notizen
 mit dem neuen Material erneut (die aktualisierte Fassung landet auch wieder in iCloud).
 
+## Aufbau der Weboberfläche
+
+- Oben (auf dem Handy unten): **Heute**, **Module**, **Lernen** (mit der Zahl der heute fälligen und neuen
+  Karten) und **Kosten**; rechts zeigt ein Balken, wie viel vom Monatsbudget verbraucht ist.
+- Jedes Modul hat Reiter: **Übersicht** (Kacheln für Lernen, Glossar, Concept Map, Prüfungshinweise,
+  Klausurvorbereitung, darunter Klausurtermin und Vorlesungen), **Glossar**, **Concept Map**,
+  **Prüfungshinweise**, **Klausurvorbereitung** und **Materialien** (Skripte hochladen, bemalte Folien zuordnen).
+- Vorlesungen mit noch nicht geöffneten Notizen sind mit „NEU“ markiert.
+
 ## Startseite „Heute“ und Klausurtermine
 
 Die Startseite zeigt auf einen Blick, was ansteht:
 
 - **Heute:** fällige Wiederholungen, neue Karten für heute und was du heute schon gelernt hast,
   mit „Lernen starten“.
-- **Klausuren:** Trag auf der Modulseite den Klausurtermin ein. Dann erscheint das Modul mit
+- **Klausuren:** Trag in der Modul-Übersicht den Klausurtermin ein. Dann erscheint das Modul mit
   Countdown, Lernfortschritt (wie viele Karten schon einmal dran waren) und einem Pensum:
   „noch 120 neu → ca. 12 pro Tag“. Das Pensum ist so gerechnet, dass alle neuen Karten bis 3 Tage
   vor der Klausur einmal dran waren; die letzten Tage bleiben für Wiederholungen. Reicht
@@ -201,7 +210,7 @@ Mit Klausurtermin passt sich auch das Lernen an:
   bestimmten Vorlesung gehören nach `Studium/<Modul>/Vorlesungsfolien/` (nicht nach `Skripte/`).
   Der Pi ordnet sie über Nummer oder Datum im Dateinamen der Vorlesung zu (`VL03 …`,
   `Vorlesung 3 …`, `03_…`, `14.10.2026`, `2026-10-14`); was nicht eindeutig passt, ordnest du auf
-  der Modulseite unter „Folien ohne Vorlesung“ zu, oder du lädst es direkt in der Vorlesung hoch.
+  im Modul unter „Materialien → Folien ohne Vorlesung“ zu, oder du lädst es direkt in der Vorlesung hoch.
   Beim Klick auf eine Seitenangabe erscheint dann über der Skriptseite die bemalte Fassung – die
   passende Seite findet die App über den Folientext. Diese PDFs gehen nicht an Claude (keine Kosten).
 - **Suche:** Auf jeder Modulseite durchsucht das Suchfeld die Notizen aller Vorlesungen

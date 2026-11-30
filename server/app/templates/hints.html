@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Prüfungshinweise {{ module.name }}{% endblock %}
 {% block content %}
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ module.id }}">{{ module.name }}</a></p>
-<h1>Prüfungshinweise</h1>
+{% set tab = "hinweise" %}{% include "_module_nav.html" %}
 <p class="muted">Nur das, was der Dozent ausdrücklich zur Klausur gesagt hat – wörtlich aus den Transkripten,
   mit Sprung an die Stelle in der Vorlesung. Ausgewertet: {{ status.lectures }} Vorlesungen
   {%- if status.pending %} · {{ status.pending }} in Arbeit{% endif %}

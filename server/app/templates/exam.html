@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Klausurvorbereitung {{ module.name }}{% endblock %}
 {% block content %}
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ module.id }}">{{ module.name }}</a></p>
-<h1>Klausurvorbereitung</h1>
+{% set tab = "klausur" %}{% include "_module_nav.html" %}
 
 <div class="card">
   {% set latest = data.latest %}

@@ -31,6 +31,7 @@ log = logging.getLogger("vorlesung")
 service = Service(settings, Database(settings.db_path))
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals["fmt_ts"] = fmt_ts
+templates.env.globals["fmt_duration"] = lambda sec: f"{int(sec) // 3600}:{int(sec) % 3600 // 60:02d} h" if sec >= 3600 else f"{round(sec / 60)} min"
 templates.env.globals["initial"] = glossary.initial
 templates.env.globals["hint_kinds"] = hints.KINDS
 templates.env.globals["demo"] = settings.demo_mode
@@ -177,8 +178,22 @@ def _exam_markdown(module: dict, data: dict) -> str:
     return exam.legend(data["lectures"]) + "\n\n" + data["markdown"].strip() + "\n"
 
 
+def _exam_countdown(exam_date: str | None) -> dict | None:
+    """Countdown bis zur Klausur für Kopfzeilen; None ohne Termin oder wenn sie vorbei ist."""
+    d = service.exam_date({"exam_date": exam_date})
+    if not d or d < date.today():
+        return None
+    days = (d - date.today()).days
+    return {"days": days, "label": cards.countdown_label(days)}
+
+
+templates.env.globals["exam_countdown"] = _exam_countdown
+
+
 def _budget() -> dict:
+    counts = service.learning_counts(date.today())
     return {
+        "todo": counts["due"] + counts["new"],
         "budget": settings.monthly_budget_usd,
         "spent": service.month_spent_usd(),
         "reserved": service.reserved_usd(),
@@ -301,20 +316,30 @@ def _job_link(job: dict) -> str:
 @app.get("/", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
 def index(request: Request):
     today = date.today()
-    modules = _all(
-        "SELECT m.*, (SELECT COUNT(*) FROM lectures l WHERE l.module_id = m.id) AS lectures,"
-        " (SELECT COUNT(*) FROM scripts s WHERE s.module_id = m.id) AS scripts"
-        " FROM modules m ORDER BY m.name"
-    )
+    modules = _all("SELECT id FROM modules LIMIT 1")
     plans = service.exam_plans(today)
     attention = service.jobs_needing_attention()
     for j in attention["jobs"]:
         j["label"], j["link"] = JOB_KIND_LABELS.get(j["kind"], j["kind"]), _job_link(j)
     new_per_day = sum(p["new_per_day"] for p in plans)
     return templates.TemplateResponse(request, "index.html", {
-        "modules": modules, "b": _budget(), "today": today, "counts": service.learning_counts(today),
+        "has_modules": bool(modules), "b": _budget(), "today": today, "counts": service.learning_counts(today),
         "plans": plans, "plan_new_per_day": new_per_day, "new_cards_per_day": settings.new_cards_per_day,
         "unread": service.unread_notes(), "attention": attention})
+
+
+@app.get("/module", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+def modules_page(request: Request):
+    today = date.today()
+    modules = _all(
+        "SELECT m.*, (SELECT COUNT(*) FROM lectures l WHERE l.module_id = m.id) AS lectures,"
+        " (SELECT COUNT(*) FROM scripts s WHERE s.module_id = m.id) AS scripts"
+        " FROM modules m ORDER BY m.name"
+    )
+    for m in modules:
+        counts = service.learning_counts(today, module_id=m["id"])
+        m["todo"] = counts["due"] + counts["new"]
+    return templates.TemplateResponse(request, "modules.html", {"modules": modules, "b": _budget()})
 
 
 @app.post("/modules", dependencies=[Depends(web_auth)])
@@ -329,15 +354,21 @@ def create_module(request: Request, name: str = Form(...)):
 @app.get("/modules/{module_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
 def module_page(request: Request, module_id: int):
     module = _get("SELECT * FROM modules WHERE id = ?", module_id)
-    scripts = _all("SELECT * FROM scripts WHERE module_id = ? ORDER BY id", module_id)
-    lectures = _all("SELECT id, title, source_filename, duration_sec, created_at FROM lectures"
+    lectures = _all("SELECT id, title, source_filename, duration_sec, created_at, read_job_id FROM lectures"
                     " WHERE module_id = ? ORDER BY source_filename", module_id)
     sort_basis = ordering.annotate(lectures)
     lectures.sort(key=lambda l: l["sort_key"], reverse=True)  # neueste zuerst; im Browser umstellbar
+    card_counts = {r["lecture_id"]: r["n"] for r in _all(
+        "SELECT lecture_id, COUNT(*) AS n FROM cards WHERE module_id = ? AND suspended = 0 AND deleted_at IS NULL"
+        " GROUP BY lecture_id", module_id)}
     for lec in lectures:
         lec["job"] = service.latest_job(lec["id"])
+        notes = service.latest_notes(lec["id"])
+        lec["unread"] = bool(notes and notes["id"] != lec["read_job_id"])
+        lec["cards"] = card_counts.get(lec["id"], 0)
     return templates.TemplateResponse(request, "module.html", {
-        "module": module, "scripts": scripts, "lectures": lectures, "sort_basis": sort_basis, "b": _budget(),
+        "module": module, "lectures": lectures, "sort_basis": sort_basis, "b": _budget(),
+        "learn": service.learning_counts(date.today(), module_id=module_id),
         "glossary_count": len(service.module_glossary(module_id)),
         "glossary_status": service.glossary_status(module_id),
         "exam": service.module_exam(module_id),
@@ -347,6 +378,16 @@ def module_page(request: Request, module_id: int):
         "cards_status": service.cards_status(module_id),
         "plan": next((p for p in service.exam_plans(date.today()) if p["id"] == module_id), None),
         "conceptmap": service.module_conceptmap(module_id)})
+
+
+@app.get("/modules/{module_id}/materialien", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+def materials_page(request: Request, module_id: int):
+    module = _get("SELECT * FROM modules WHERE id = ?", module_id)
+    return templates.TemplateResponse(request, "materials.html", {
+        "module": module, "b": _budget(),
+        "scripts": _all("SELECT * FROM scripts WHERE module_id = ? ORDER BY id", module_id),
+        "lectures": _all("SELECT id, title FROM lectures WHERE module_id = ? ORDER BY source_filename", module_id),
+        "open_slides": service.lecture_slides_of(module_id=module_id)})
 
 
 @app.post("/modules/{module_id}/klausurtermin", dependencies=[Depends(web_auth)])
@@ -690,7 +731,7 @@ def upload_scripts(request: Request, module_id: int, files: list[UploadFile] = F
     _get("SELECT id FROM modules WHERE id = ?", module_id)
     for f in files:
         _add_script(module_id, f)
-    return _redirect(request, f"/modules/{module_id}")
+    return _redirect(request, f"/modules/{module_id}/materialien")
 
 
 @app.get("/modules/{module_id}/folie/{kuerzel}/{label}.png", dependencies=[Depends(web_auth)])

@@ -1,52 +1,75 @@
 {% extends "base.html" %}
 {% block title %}{{ module.name }}{% endblock %}
 {% block content %}
-<h1>{{ module.name }}</h1>
-<div class="card" style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center">
-  <span><strong>Klausur:</strong>
+{% set tab = "uebersicht" %}{% include "_module_nav.html" %}
+{% with q = "", transkript = false %}{% include "_search_form.html" %}{% endwith %}
+
+{% set base = request.state.base ~ "/modules/" ~ module.id %}
+<div class="tiles">
+  <a class="tile hero" href="{{ request.state.base }}/lernen?modul={{ module.id }}">
+    <div>
+      <div class="k">Lernen</div>
+      {% if learn.due or learn.new %}
+      {% if learn.due %}<div class="v">{{ learn.due }} fällig</div>
+      <div class="s">{% if learn.new %}+ {{ learn.new }} neue Karten heute{% else %}keine neuen Karten mehr heute{% endif %}
+      {%- else %}<div class="v">{{ learn.new }} neu</div>
+      <div class="s">keine Wiederholungen fällig{% endif %}
+        {%- if plan and plan.new %} · ca. {{ plan.new_per_day }} neue pro Tag bis zur Klausur{% endif %}</div>
+      {% elif learn.total %}
+      <div class="v">Erledigt ✓</div>
+      <div class="s">Für heute ist in diesem Modul nichts mehr fällig.</div>
+      {% else %}
+      <div class="v">–</div>
+      <div class="s">Karteikarten entstehen, sobald die ersten Notizen fertig sind
+        {%- if cards_status.pending %} ({{ cards_status.pending }} in Arbeit){% endif %}.</div>
+      {% endif %}
+      {% if learn.total %}
+      <div class="bar"><span style="width:{{ (100 * (learn.total - learn.new_total) / learn.total)|round|int }}%"></span></div>
+      <div class="s" style="margin-top:6px">{{ learn.total - learn.new_total }} von {{ learn.total }} Karten schon einmal gelernt</div>
+      {% endif %}
+    </div>
+    {% if learn.due or learn.new %}<span class="btn">Lernen starten →</span>{% endif %}
+  </a>
+  <a class="tile" href="{{ base }}/glossar" aria-label="Glossar: {{ glossary_count }} Einträge"><span class="k">📖 Glossar</span><span class="v">{{ glossary_count }}</span>
+    <span class="s">Begriffe, Formeln, Sätze{% if glossary_status.pending %} · {{ glossary_status.pending }} in Arbeit{% endif %}</span></a>
+  <a class="tile" href="{{ base }}/concept-map"><span class="k">🕸 Concept Map</span>
+    {% if conceptmap.latest and conceptmap.latest.status in ("estimated", "blocked", "submitted") %}
+    <span class="v small">wird aktualisiert</span><span class="s">aus dem Glossar</span>
+    {% elif conceptmap.map %}<span class="v">{{ conceptmap.map.nodes|length }}</span>
+    <span class="s">Begriffe · {{ conceptmap.map.edges|length }} Verbindung{{ "" if conceptmap.map.edges|length == 1 else "en" }}</span>
+    {% else %}<span class="v small">noch keine</span><span class="s">entsteht aus dem Glossar</span>{% endif %}</a>
+  <a class="tile" href="{{ base }}/pruefungshinweise" aria-label="Prüfungshinweise: {{ hint_count }} Aussagen"><span class="k">🎯 Prüfungshinweise</span><span class="v">{{ hint_count }}</span>
+    <span class="s">wörtliche Aussagen des Dozenten{% if hints_status.pending %} · {{ hints_status.pending }} in Arbeit{% endif %}</span></a>
+  <a class="tile" href="{{ base }}/klausur"><span class="k">📝 Klausurvorbereitung</span>
+    {% if exam.latest and exam.latest.status in ("estimated", "blocked", "submitted") %}
+    <span class="v small">wird aktualisiert</span><span class="s">aus allen fertigen Notizen</span>
+    {% elif exam.markdown %}<span class="v small">Stand {{ exam.updated_at[8:10] }}.{{ exam.updated_at[5:7] }}.</span>
+    <span class="s">aus {{ exam.lectures|length }} Vorlesungen</span>
+    {% else %}<span class="v small">noch keine</span><span class="s">entsteht, sobald Notizen fertig sind</span>{% endif %}</a>
+</div>
+
+<div class="card exam-date">
+  <span><strong>Klausurtermin:</strong>
   {% if module.exam_date %}{{ module.exam_date[8:10] }}.{{ module.exam_date[5:7] }}.{{ module.exam_date[:4] }}
     {%- if plan %} <span class="muted">· {{ plan.countdown }}{% if plan.new %} · noch {{ plan.new }} neue {{ "Karte" if plan.new == 1 else "Karten" }},
       ca. {{ plan.new_per_day }} pro Tag{% endif %}</span>{% else %} <span class="muted">· vorbei</span>{% endif %}
   {% else %}<span class="muted">kein Termin – mit Termin plant die App die Wiederholungen bis zur Klausur</span>{% endif %}</span>
   {% if not demo %}
-  <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/klausurtermin"
-        style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto">
-    <input type="date" name="exam_date" value="{{ module.exam_date or '' }}" aria-label="Klausurtermin"
-           style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)">
+  <form method="post" action="{{ base }}/klausurtermin">
+    <input type="date" name="exam_date" value="{{ module.exam_date or '' }}" aria-label="Klausurtermin">
     <button>Speichern</button>
     {% if module.exam_date %}<button class="secondary" name="entfernen" value="1">Entfernen</button>{% endif %}
   </form>
   {% endif %}
 </div>
-{% with q = "", transkript = false %}{% include "_search_form.html" %}{% endwith %}
-<p><a href="{{ request.state.base }}/modules/{{ module.id }}/glossar">Glossar</a>
-  <span class="muted">· {{ glossary_count }} Einträge aus {{ glossary_status.lectures }} Vorlesungen
-  {%- if glossary_status.pending %} · {{ glossary_status.pending }} in Arbeit{% endif %}</span></p>
-<p><a href="{{ request.state.base }}/modules/{{ module.id }}/concept-map">Concept Map</a>
-  <span class="muted">·
-  {%- if conceptmap.latest and conceptmap.latest.status in ("estimated", "blocked", "submitted") %} wird aktualisiert
-  {%- elif conceptmap.map %} {{ conceptmap.map.nodes|length }} Begriffe, {{ conceptmap.map.edges|length }} Verbindungen
-  {%- else %} entsteht aus dem Glossar{% endif %}</span></p>
-<p><a href="{{ request.state.base }}/modules/{{ module.id }}/pruefungshinweise">Prüfungshinweise</a>
-  <span class="muted">· {{ hint_count }} ausdrückliche Aussagen des Dozenten aus {{ hints_status.lectures }} Vorlesungen
-  {%- if hints_status.pending %} · {{ hints_status.pending }} in Arbeit{% endif %}</span></p>
-<p><a href="{{ request.state.base }}/lernen?modul={{ module.id }}">Lernen</a>
-  <span class="muted">· {{ cards_status.total }} Karteikarten und Aufgaben
-  {%- if cards_status.pending %} · {{ cards_status.pending }} Vorlesung(en) in Arbeit{% endif %}</span></p>
-<p><a href="{{ request.state.base }}/modules/{{ module.id }}/klausur">Klausurvorbereitung</a>
-  <span class="muted">·
-  {%- if exam.latest and exam.latest.status in ("estimated", "blocked", "submitted") %} wird aktualisiert
-  {%- elif exam.markdown %} Stand {{ exam.updated_at[:10] }}, aus {{ exam.lectures|length }} Vorlesungen
-  {%- else %} entsteht, sobald Notizen fertig sind{% endif %}</span></p>
 
-<h2>Vorlesungen</h2>
-<div class="card">
-  {% if lectures and not demo %}
-  <p style="margin:0 0 12px"><a href="{{ request.state.base }}/modules/{{ module.id }}/neu-erstellen">Alle Notizen neu erstellen …</a>
-    <span class="muted">· mit Beispielen und Diagrammen, vorher siehst du die Kosten</span></p>
-  {% endif %}
+{% if open_slides and not demo %}
+<p class="warn"><a href="{{ base }}/materialien">{{ open_slides|length }} bemalte Folien ohne Vorlesung</a> – bitte zuordnen.</p>
+{% endif %}
+
+<div class="section-head">
+  <h2>Vorlesungen</h2>
   {% if lectures %}
-  {% set status_rank = {"submitted": 0, "estimated": 1, "blocked": 1, "failed": 2, "done": 3} %}
   <div class="lecture-sort">
     <label class="muted" for="lecture-sort">Sortieren:</label>
     <select id="lecture-sort">
@@ -55,90 +78,48 @@
       <option value="name">Name A–Z</option>
       <option value="status">Status (in Arbeit zuerst)</option>
     </select>
-    <span class="muted">· nach {{ {"date": "Datum im Dateinamen", "number": "Vorlesungsnummer", "added": "Eingang in der App"}[sort_basis] }}</span>
   </div>
-  <table id="lectures">
-    <thead><tr><th>Vorlesung</th><th>Datum</th><th>Dauer</th><th>Status</th><th>Kosten</th></tr></thead>
-    <tbody>
-    {% for l in lectures %}
-    <tr data-order="{{ l.sort_key }}" data-name="{{ l.title|lower }}"
-        data-status="{{ status_rank.get(l.job.status, 4) if l.job else 4 }}">
-      <td><a href="{{ request.state.base }}/lectures/{{ l.id }}">{{ l.title }}</a><div class="muted">{{ l.source_filename }}</div></td>
-      <td class="muted" style="white-space:nowrap">{{ l.lecture_date[8:10] }}.{{ l.lecture_date[5:7] }}.{{ l.lecture_date[:4] }}</td>
-      <td>{{ fmt_ts(l.duration_sec) }}</td>
-      <td>{% if l.job %}{% include "_status.html" with context %}{% else %}–{% endif %}</td>
-      <td class="muted">{% if l.job %}max. {{ "%.2f"|format(l.job.cost_est_usd) }} USD{% endif %}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <script>
-    (function () {
-      var select = document.getElementById("lecture-sort"), body = document.querySelector("#lectures tbody");
-      var compare = {
-        new: function (a, b) { return b.dataset.order - a.dataset.order; },
-        old: function (a, b) { return a.dataset.order - b.dataset.order; },
-        name: function (a, b) { return a.dataset.name.localeCompare(b.dataset.name, "de", { numeric: true }); },
-        status: function (a, b) { return a.dataset.status - b.dataset.status || b.dataset.order - a.dataset.order; }
-      };
-      function apply() {
-        var rows = Array.prototype.slice.call(body.rows);
-        rows.sort(compare[select.value] || compare.new).forEach(function (r) { body.appendChild(r); });
-        try { localStorage.setItem("vorlesungen-sortierung", select.value); } catch (e) {}
-      }
-      try { var saved = localStorage.getItem("vorlesungen-sortierung"); if (compare[saved]) select.value = saved; } catch (e) {}
-      select.addEventListener("change", apply);
-      apply();
-    })();
-  </script>
-  {% else %}
-  <p class="muted">Noch keine Vorlesungen. Leg Videos auf dem Mac in
-  <code>Studium/Vorlesungen/{{ module.name }}/</code> – der Watcher transkribiert sie und schickt sie hierher.</p>
   {% endif %}
 </div>
-
-{% if open_slides and not demo %}
-<h2>Folien ohne Vorlesung</h2>
-<div class="card">
-  <p class="muted" style="margin-top:0">Diese bemalten Folien ließen sich keiner Vorlesung zuordnen (der Dateiname enthält
-    keine passende Nummer oder kein Datum). Bitte von Hand zuordnen:</p>
-  <table>
-    {% for s in open_slides %}
-    <tr><td><a href="{{ request.state.base }}/vorlesungsfolien/{{ s.id }}.pdf" target="_blank">{{ s.filename }}</a>
-        <div class="muted">{{ s.page_count }} Seiten</div></td>
-      <td><form method="post" action="{{ request.state.base }}/vorlesungsfolien/{{ s.id }}/zuordnen" style="display:flex;gap:6px;flex-wrap:wrap">
-        <input type="hidden" name="back" value="/modules/{{ module.id }}">
-        <select name="lecture_id" required style="font:inherit;padding:4px 8px;border-radius:8px">
-          <option value="">Vorlesung wählen …</option>
-          {% for l in lectures %}<option value="{{ l.id }}">{{ l.title }}</option>{% endfor %}
-        </select>
-        <button>Zuordnen</button></form></td>
-      <td><form method="post" action="{{ request.state.base }}/vorlesungsfolien/{{ s.id }}/loeschen">
-        <input type="hidden" name="back" value="/modules/{{ module.id }}"><button class="secondary">Löschen</button></form></td></tr>
-    {% endfor %}
-  </table>
+{% if lectures %}
+{% set status_rank = {"submitted": 0, "estimated": 1, "blocked": 1, "failed": 2, "done": 3} %}
+{% set labels = {"estimated": "wartet auf Freigabe", "blocked": "Budget reicht nicht", "submitted": "läuft",
+                 "done": "fertig", "failed": "Fehler"} %}
+<div class="list" id="lectures">
+  {% for l in lectures %}
+  <a class="row" href="{{ request.state.base }}/lectures/{{ l.id }}" data-order="{{ l.sort_key }}" data-name="{{ l.title|lower }}"
+     data-status="{{ status_rank.get(l.job.status, 4) if l.job else 4 }}">
+    <span class="t">{{ l.title }}{% if l.unread %}<span class="newbadge">NEU</span>{% endif %}
+      <small>{{ l.lecture_date[8:10] }}.{{ l.lecture_date[5:7] }}.{{ l.lecture_date[:4] }}</small></span>
+    <span class="m">{{ fmt_duration(l.duration_sec) }}</span>
+    <span class="m">{% if l.job %}<span class="dot s-{{ l.job.status }}"></span>{{ labels.get(l.job.status, l.job.status) }}{% else %}–{% endif %}</span>
+    <span class="m">{% if l.cards %}{{ l.cards }} Karten{% else %}–{% endif %}</span>
+  </a>
+  {% endfor %}
 </div>
+<p class="muted">Sortiert nach {{ {"date": "Datum im Dateinamen", "number": "Vorlesungsnummer", "added": "Eingang in der App"}[sort_basis] }}
+  {%- if not demo %} · <a href="{{ base }}/neu-erstellen">Alle Notizen neu erstellen …</a>{% endif %}</p>
+<script>
+  (function () {
+    var select = document.getElementById("lecture-sort"), body = document.getElementById("lectures");
+    var compare = {
+      new: function (a, b) { return b.dataset.order - a.dataset.order; },
+      old: function (a, b) { return a.dataset.order - b.dataset.order; },
+      name: function (a, b) { return a.dataset.name.localeCompare(b.dataset.name, "de", { numeric: true }); },
+      status: function (a, b) { return a.dataset.status - b.dataset.status || b.dataset.order - a.dataset.order; }
+    };
+    function apply() {
+      var rows = Array.prototype.slice.call(body.children);
+      rows.sort(compare[select.value] || compare.new).forEach(function (r) { body.appendChild(r); });
+      try { localStorage.setItem("vorlesungen-sortierung", select.value); } catch (e) {}
+    }
+    try { var saved = localStorage.getItem("vorlesungen-sortierung"); if (compare[saved]) select.value = saved; } catch (e) {}
+    select.addEventListener("change", apply);
+    apply();
+  })();
+</script>
+{% else %}
+<div class="card"><p class="muted" style="margin:0">Noch keine Vorlesungen. Leg Videos auf dem Mac in
+  <code>Studium/Vorlesungen/{{ module.name }}/</code> – der Watcher transkribiert sie und schickt sie hierher.</p></div>
 {% endif %}
-
-<h2>Dozenten-Materialien</h2>
-<div class="card">
-  {% if scripts %}
-  <table>
-    <tr><th>Datei</th><th>Kürzel</th><th>Seiten</th></tr>
-    {% for s in scripts %}
-    <tr><td>{{ s.filename }}</td><td><code>{{ s.kuerzel }}</code></td><td>{{ s.page_count }}</td></tr>
-    {% endfor %}
-  </table>
-  {% else %}
-  <p class="muted">Noch keine Materialien.</p>
-  {% endif %}
-  {% if not demo %}
-  <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/scripts" enctype="multipart/form-data" style="margin-top:12px">
-    <input type="file" name="files" accept=".pdf" multiple required>
-    <input type="submit" value="PDFs hochladen">
-  </form>
-  <p class="muted">Tipp: PDFs in <code>Studium/{{ module.name }}/Skripte/</code> auf dem Mac werden automatisch hochgeladen.
-  Wer Materialien nachträglich hinzufügt, kann bei einer Vorlesung „Neu erstellen“ wählen.</p>
-  {% endif %}
-</div>
 {% endblock %}

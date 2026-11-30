@@ -47,7 +47,7 @@ def test_conceptmap_flow(client, fake_client):
     assert data["map"]["nodes"][0]["lectures"] == [lecture]
     page = client.get("/modules/1/concept-map")
     assert page.status_code == 200 and "cytoscape" in page.text and "erhält die → Eigenwert" in page.text
-    assert "2 Begriffe, 1 Verbindungen" in client.get("/modules/1").text
+    assert ">2</span>\n    <span class=\"s\">Begriffe · 1 Verbindung</span>" in client.get("/modules/1").text
 
     # Neue Vorlesung → neue Fassung, sobald ihr Glossar fertig ist
     _post_lecture(client, "VL02.mp4")

@@ -5,7 +5,7 @@ import json
 import logging
 import shutil
 import threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import anthropic
@@ -708,7 +708,7 @@ class Service:
         c["pages"] = json.loads(c.pop("pages_json"))
         return c
 
-    def review_card(self, card_id: int, grade: int, today) -> dict:
+    def review_card(self, card_id: int, grade: int, today, client_id: str | None = None) -> dict:
         card = self.card(card_id)
         if not card:
             raise ValueError("Karte nicht gefunden.")
@@ -720,8 +720,9 @@ class Service:
                 (state["reps"], state["interval_days"], state["ease"], state["lapses"], state["due"],
                  datetime.now().isoformat(timespec="seconds"), card_id))
             conn.execute(
-                "INSERT INTO card_reviews (card_id, grade, first, reviewed_on, created_at) VALUES (?, ?, ?, ?, ?)",
-                (card_id, grade, int(card["last_reviewed"] is None), today.isoformat(), now()))
+                "INSERT INTO card_reviews (card_id, grade, first, reviewed_on, created_at, client_id)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (card_id, grade, int(card["last_reviewed"] is None), today.isoformat(), now(), client_id))
         return state
 
     @staticmethod
@@ -788,6 +789,47 @@ class Service:
                 " ORDER BY j.status = 'failed' DESC, j.id DESC")]
             running = conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'submitted'").fetchone()["c"]
         return {"jobs": rows, "running": running}
+
+    OFFLINE_MAX_CARDS = 150
+
+    def offline_cards(self, today) -> list[dict]:
+        """Karten fürs Lernen ohne Verbindung: heute und morgen fällige Wiederholungen, dazu die neuen
+        Karten, die heute noch dran wären (Tageslimit; nächste Klausur zuerst)."""
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        with self.db.connect() as conn:
+            due = [r["id"] for r in conn.execute(
+                "SELECT c.id FROM cards c WHERE c.suspended = 0 AND c.deleted_at IS NULL"
+                " AND c.last_reviewed IS NOT NULL AND c.due <= ? ORDER BY c.due, c.id LIMIT ?",
+                (tomorrow, self.OFFLINE_MAX_CARDS))]
+            new = [r["id"] for r in conn.execute(
+                "SELECT c.id FROM cards c JOIN modules m ON m.id = c.module_id"
+                " WHERE c.suspended = 0 AND c.deleted_at IS NULL AND c.last_reviewed IS NULL"
+                " ORDER BY (m.exam_date IS NULL OR m.exam_date < ?), m.exam_date, c.lecture_id, c.id LIMIT ?",
+                (today.isoformat(), self.new_cards_left_today(today)))]
+        return [self.card(i) for i in (due + new)[:self.OFFLINE_MAX_CARDS]]
+
+    def sync_reviews(self, reviews: list[dict]) -> dict:
+        """Offline gesammelte Bewertungen übernehmen – in der Reihenfolge, in der gelernt wurde.
+        Schon übernommene (gleiche client_id) und inzwischen gelöschte Karten werden übersprungen."""
+        done = skipped = 0
+        for r in reviews:
+            client_id = str(r.get("id") or "")[:64]
+            try:
+                card_id, grade = int(r["karte"]), int(r["note"])
+                day = date.fromisoformat(str(r["tag"]))
+            except (KeyError, TypeError, ValueError):
+                skipped += 1
+                continue
+            with self.db.connect() as conn:
+                seen = client_id and conn.execute("SELECT 1 FROM card_reviews WHERE client_id = ?",
+                                                  (client_id,)).fetchone()
+                card = conn.execute("SELECT deleted_at FROM cards WHERE id = ?", (card_id,)).fetchone()
+            if seen or not card or card["deleted_at"] or grade not in cards.GRADES:
+                skipped += 1
+                continue
+            self.review_card(card_id, grade, day, client_id=client_id or None)
+            done += 1
+        return {"uebernommen": done, "uebersprungen": skipped}
 
     def set_card_archived(self, card_id: int, archived: bool) -> None:
         """Von Hand archivieren bzw. wiederherstellen; ein automatischer Grund entfällt dabei.

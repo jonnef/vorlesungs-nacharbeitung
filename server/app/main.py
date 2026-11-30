@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import answercheck, cards, conceptmap, demo, exam, glossary, hints, ordering, search, slides, speech
+from . import answercheck, cards, conceptmap, demo, exam, glossary, hints, ordering, push, search, slides, speech
 from .config import settings
 from .db import Database
 from .render import render_inline, render_notes, strip_title, with_toc
@@ -30,6 +30,36 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("vorlesung")
 
 service = Service(settings, Database(settings.db_path))
+pusher = push.Push(service.db, settings.data_dir, settings.push_contact)
+
+
+def _notify_notes_done(job: dict) -> None:
+    """Mitteilung „Notizen fertig“ – im Hintergrund, damit das Abholen der Ergebnisse nicht wartet."""
+    if settings.demo_mode or not pusher.count():
+        return
+    with service.db.connect() as conn:
+        lec = conn.execute("SELECT l.id, l.title, l.module_id, m.name FROM lectures l JOIN modules m"
+                           " ON m.id = l.module_id WHERE l.id = ?", (job["lecture_id"],)).fetchone()
+    if lec:
+        threading.Thread(target=pusher.send, daemon=True, kwargs={
+            "title": f"Notizen fertig: {lec['title']}", "body": lec["name"],
+            "url": f"/lectures/{lec['id']}", "tag": f"notizen-{lec['module_id']}"}).start()
+
+
+service.on_notes_done.append(_notify_notes_done)
+
+
+def send_reminder() -> None:
+    """Tägliche Erinnerung an fällige und neue Karten (PUSH_REMINDER_TIME), höchstens einmal am Tag."""
+    now_dt = datetime.now()
+    if not push.reminder_due(settings.push_reminder_time, now_dt, pusher.state("erinnerung")):
+        return
+    pusher.set_state("erinnerung", now_dt.date().isoformat())
+    if not pusher.count():
+        return
+    text = push.reminder_text(service.learning_counts(now_dt.date()), service.exam_plans(now_dt.date()), now_dt.date())
+    if text:
+        pusher.send(text[0], text[1], url="/lernen", tag="erinnerung")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals["fmt_ts"] = fmt_ts
 templates.env.globals["fmt_duration"] = lambda sec: f"{int(sec) // 3600}:{int(sec) % 3600 // 60:02d} h" if sec >= 3600 else f"{round(sec / 60)} min"
@@ -43,7 +73,7 @@ templates.env.globals["photo_placeholder"] = answercheck.PHOTO_PLACEHOLDER
 def _worker(stop: threading.Event) -> None:
     while not stop.wait(settings.poll_interval_sec):
         # Jeder Schritt einzeln, damit ein Fehler (z. B. beim Glossar) die übrigen nicht blockiert.
-        for step in (service.poll_jobs, service.retry_truncated_jobs, service.ensure_glossary_jobs, service.ensure_conceptmap_jobs,
+        for step in (service.poll_jobs, send_reminder, service.retry_truncated_jobs, service.ensure_glossary_jobs, service.ensure_conceptmap_jobs,
                      service.ensure_hint_jobs,
                      service.ensure_card_jobs, service.ensure_cardcheck_jobs, service.ensure_exam_jobs):
             try:
@@ -328,7 +358,7 @@ def index(request: Request):
     return templates.TemplateResponse(request, "index.html", {
         "has_modules": bool(modules), "b": _budget(), "today": today, "counts": service.learning_counts(today),
         "plans": plans, "plan_new_per_day": new_per_day, "new_cards_per_day": settings.new_cards_per_day,
-        "unread": service.unread_notes(), "attention": attention})
+        "unread": service.unread_notes(), "attention": attention, "push_reminder": settings.push_reminder_time})
 
 
 @app.get("/module", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
@@ -676,6 +706,43 @@ class SyncIn(BaseModel):
 def learn_sync(body: SyncIn):
     """Offline gesammelte Bewertungen übernehmen (doppelt geschickte werden erkannt)."""
     return service.sync_reviews(body.bewertungen[:1000])
+
+
+@app.get("/push/schluessel", dependencies=[Depends(web_auth)])
+def push_key():
+    return {"schluessel": pusher.public_key(), "geraete": pusher.count(),
+            "erinnerung": settings.push_reminder_time}
+
+
+class PushSubIn(BaseModel):
+    endpoint: str
+    keys: dict = {}
+
+
+@app.post("/push/abo", dependencies=[Depends(web_auth)])
+def push_subscribe(body: PushSubIn):
+    try:
+        pusher.subscribe(body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True, "geraete": pusher.count()}
+
+
+class PushEndpointIn(BaseModel):
+    endpoint: str
+
+
+@app.post("/push/abmelden", dependencies=[Depends(web_auth)])
+def push_unsubscribe(body: PushEndpointIn):
+    pusher.unsubscribe(body.endpoint)
+    return {"ok": True, "geraete": pusher.count()}
+
+
+@app.post("/push/test", dependencies=[Depends(web_auth)])
+def push_test():
+    sent = pusher.send("Mitteilungen sind an", "So sieht es aus, wenn Notizen fertig sind oder Karten warten.",
+                       url="/", tag="test")
+    return {"zugestellt": sent, "geraete": pusher.count()}
 
 
 @app.get("/lernen/offline", response_class=HTMLResponse, dependencies=[Depends(web_auth)])

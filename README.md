@@ -375,6 +375,19 @@ mit Lernen ohne Verbindung. Voraussetzung ist HTTPS (siehe „HTTPS über Tailsc
 - iOS löscht gespeicherte Daten einer Web-App, wenn sie mehrere Wochen nicht geöffnet wurde – noch nicht
   übertragene Bewertungen also nicht ewig liegen lassen.
 
+**Mitteilungen:** Auf „Heute“ unter „Mitteilungen“ → „Einschalten“ (pro Gerät; auf dem iPhone erst,
+nachdem die App auf dem Home-Bildschirm liegt, ab iOS 16.4). Dann kommt eine Mitteilung,
+
+- sobald die **Notizen** einer Vorlesung fertig sind (Antippen öffnet sie; bei „Alle Notizen neu erstellen“
+  ersetzt jede neue die vorige desselben Moduls), und
+- einmal am Tag um `PUSH_REMINDER_TIME` (Standard 18:00) eine **Erinnerung**, wenn noch Karten anstehen –
+  z. B. „12 Karten für heute · 9 fällig · 3 neu · Analysis II: Klausur in 9 Tagen“.
+
+„Test“ schickt eine Probe-Mitteilung. Die Mitteilungen laufen über den Push-Dienst des Geräts (Apple bzw.
+Google), ihr Inhalt ist verschlüsselt; die Schlüssel dafür legt der Pi beim ersten Mal in
+`server/data/vapid.pem` an. Kommt auf dem iPhone nichts an, in `server/.env` `PUSH_CONTACT=mailto:<deine
+Adresse>` setzen (Apple prüft diesen Absender) und neu starten.
+
 ## HTTPS über Tailscale (optional)
 
 Über `http://<IP>:8000` funktioniert alles außer dem Mikrofon-Knopf beim Lernen und dem Offline-Teil der
@@ -439,5 +452,7 @@ Höchstkosten eines Auftrags.
 | `HINTS_MAX_TOKENS` | `8000` | Deckel für die Prüfungshinweise einer Vorlesung |
 | `EXAM_EFFORT` | `high` | Denkaufwand für die Klausurvorbereitung |
 | `EXAM_MAX_TOKENS` | `64000` | Deckel für die Klausurvorbereitung (inkl. Denkprozess) |
+| `PUSH_REMINDER_TIME` | `18:00` | Uhrzeit der täglichen Erinnerung an fällige Karten (leer = keine) |
+| `PUSH_CONTACT` | `mailto:vorlesungen@example.org` | Absender-Kontakt für den Push-Dienst; bei Problemen auf dem iPhone die eigene Adresse eintragen |
 | `API_TOKEN` | – | gemeinsamer Schlüssel für den Mac-Watcher |
 | `WEB_PASSWORD` | – | optionales Passwort für die Weboberfläche |

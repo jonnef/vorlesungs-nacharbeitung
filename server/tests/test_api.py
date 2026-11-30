@@ -114,4 +114,4 @@ def test_forwarded_prefix_for_caddy_subpath(client):
     assert 'href="/kosten"' in client.get("/").text
     # Manipulierte Header werden ignoriert
     evil = client.get("/", headers={"X-Forwarded-Prefix": '/x"><script>'}).text
-    assert "<script>" not in evil and 'href="/kosten"' in evil
+    assert '/x"><script>' not in evil and 'x&#34;' not in evil and 'href="/kosten"' in evil

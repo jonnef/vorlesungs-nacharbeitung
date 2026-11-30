@@ -52,6 +52,7 @@ class Service:
         self.db = db
         self._client = client
         self._submit_lock = threading.Lock()
+        self.on_notes_done: list = []  # Rückrufe nach fertigen Notizen (z. B. Mitteilung aufs Handy)
 
     @property
     def client(self) -> anthropic.Anthropic:
@@ -1410,6 +1411,11 @@ class Service:
             warnings.insert(0, "Antwort wurde beim Token-Deckel abgeschnitten (MAX_OUTPUT_TOKENS erhöhen).")
         self._set(job["id"], status="done", notes_md=notes, warnings_json=json.dumps(warnings), error=None)
         log.info("Job %s fertig, %.3f USD", job["id"], cost)
+        for callback in self.on_notes_done:
+            try:
+                callback(job)
+            except Exception:
+                log.exception("Rückruf nach fertigen Notizen fehlgeschlagen")
         # Das Glossar dieser Fassung legt der Hintergrund-Worker an (ensure_glossary_jobs).
 
     # Bei diesen Arten wird eine am Token-Deckel abgeschnittene Antwort automatisch mit doppeltem Deckel

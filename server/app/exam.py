@@ -126,11 +126,12 @@ def validate(markdown: str, lectures: list[dict]) -> list[str]:
 
 
 def link_citations(html: str, lecture_ids: list[int], base: str) -> str:
-    """[V3 00:12:34] → Link auf die Vorlesung (im gerenderten HTML)."""
+    """[V3 00:12:34] → Quellen-Chip mit Link an die Stelle im Transkript der Vorlesung (im gerenderten HTML)."""
     def repl(m: re.Match) -> str:
         i = int(m.group(1)) - 1
-        label = f"[V{m.group(1)} {m.group(2)}]"
+        label = f"V{m.group(1)} {m.group(2)}"
         if 0 <= i < len(lecture_ids):
-            return f'<a class="ts" href="{base}/lectures/{lecture_ids[i]}">{label}</a>'
-        return f'<span class="ts">{label}</span>'
+            href = f"{base}/lectures/{lecture_ids[i]}#t-{parse_ts(m.group(2))}"
+            return f'<span class="src"><a class="ts" href="{href}">{label}</a></span>'
+        return f'<span class="src"><span class="ts">{label}</span></span>'
     return CITE_RE.sub(repl, html)

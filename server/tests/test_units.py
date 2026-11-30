@@ -74,8 +74,8 @@ def test_render_notes_lists_math_and_citations():
     )
     assert "<ul>\n<li>Punkt" in html and html.count("<ul>") == 2  # Liste ohne Leerzeile, verschachtelt
     assert '<span class="math inline">a_1 * b_2</span>' in html  # Formel unverändert
-    assert '<span class="ts">[00:01:02]</span>' in html
-    assert 'class="page" data-k="Skript" data-p="3"' in html and ">[Skript S. 3]</button>" in html
+    assert '<span class="src"><span class="ts" data-t="62" title="Stelle im Transkript">00:01:02</span>' in html
+    assert 'class="page" data-k="Skript" data-p="3"' in html and ">Skript S. 3</button></span>" in html
     assert "&lt;b&gt;" in html and "<table>" in html
 
 
@@ -143,3 +143,17 @@ def test_lecture_order_by_date_number_or_arrival():
              {"source_filename": "VL02.mp4", "created_at": "2026-10-01"}]
     assert ordering.annotate(mixed) == "added"
     assert [l["sort_key"] for l in mixed] == [1, 0]
+
+
+def test_render_groups_citations_and_headings():
+    from app.render import render_notes, strip_title, with_toc
+
+    html = render_notes("Satz [00:00:05] [S S. 1] [00:00:09]. Und [S S. 2] weiter [00:01:00]")
+    assert html.count('<span class="src">') == 3
+    assert '<span class="src"><span class="ts" data-t="5"' in html and 'data-t="9"' in html
+    md = strip_title("# VL 01 Titel\n\nEinleitung\n\n## Erstes $x$\n### Unter & mehr\n## Zweites")
+    assert md.startswith("\nEinleitung") or md.startswith("Einleitung")
+    assert strip_title("Kein Titel\n# Später") == "Kein Titel\n# Später"
+    html, toc = with_toc(render_notes(md))
+    assert [(t["level"], t["text"]) for t in toc] == [(2, "Erstes x"), (3, "Unter & mehr"), (2, "Zweites")]
+    assert '<h2 id="abschnitt-1">Erstes' in html and '<h3 id="abschnitt-2">' in html

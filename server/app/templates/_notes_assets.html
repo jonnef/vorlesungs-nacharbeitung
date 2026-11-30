@@ -26,6 +26,15 @@
   .notes .mermaid-box { margin:.6em 0; overflow-x:auto; text-align:center; }
   .notes .mermaid-box svg { max-width:100%; height:auto; }
   .notes .mermaid-error { font-size:13px; color:var(--warn); }
+  /* Quellen als kleine Chips am Satzende: Zeitstempel (▶, springt ins Transkript) und Skriptseiten (öffnet die Folie). */
+  .notes .src { display:inline-flex; flex-wrap:wrap; gap:3px; margin-left:4px; vertical-align:1px; line-height:1.4; }
+  .notes .src .ts, .notes .src button.page { font-size:11.5px; font-weight:600; padding:1px 6px; border-radius:5px;
+          background:var(--soft); color:var(--muted); border:0; white-space:nowrap; text-decoration:none; }
+  .notes .src .ts { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; cursor:pointer; }
+  .notes .src .ts::before { content:"▶ "; font-size:.8em; }
+  .notes .src button.page { font-family:inherit; cursor:zoom-in; }
+  .notes .src .ts:hover, .notes .src button.page:hover { background:var(--accent-soft); color:var(--accent); }
+  .notes .src .ts:focus-visible, .notes .src button.page:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
   .notes button.page { font:inherit; font-size:13px; color:var(--ok); background:none; border:0; padding:0;
           cursor:zoom-in; white-space:nowrap; text-decoration:underline dotted; }
   .notes figure.slide { margin:.6em 0; }
@@ -34,8 +43,8 @@
   .notes figure.slide .slide-drawn { margin-bottom:12px; }
   .notes figure.slide .slide-drawn img { border-color:var(--accent); }
 </style>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<link rel="stylesheet" href="{{ request.state.base }}/static/vendor/katex/katex.min.css">
+<script src="{{ request.state.base }}/static/vendor/katex/katex.min.js"></script>
 <script>
 (function () {
   var article = document.querySelector("article.notes");
@@ -82,7 +91,7 @@
       if (ready) return ready;
       ready = new Promise(function (resolve) {
         var s = document.createElement("script");
-        s.src = "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js";
+        s.src = base + "/static/vendor/mermaid/mermaid.min.js";
         s.onload = function () {
           var dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
           mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "neutral", securityLevel: "strict" });
@@ -129,6 +138,29 @@
       article.querySelectorAll("details").forEach(function (d) { d.open = false; });
     });
   }
+
+  // Zeitstempel anklicken: Transkript an dieser Stelle (auf der Vorlesungsseite direkt, sonst dorthin).
+  article.querySelectorAll(".ts[data-t]").forEach(function (el) {
+    el.setAttribute("role", "link");
+    el.tabIndex = 0;
+  });
+  function openTs(el) {
+    var hash = "#t-" + el.dataset.t;
+    if (document.getElementById("transkript")) {
+      if (location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));
+      else location.hash = hash;
+    } else if (lectureId !== null) {
+      location.href = base + "/lectures/" + lectureId + hash;
+    }
+  }
+  article.addEventListener("click", function (ev) {
+    var ts = ev.target.closest(".ts[data-t]");
+    if (ts) openTs(ts);
+  });
+  article.addEventListener("keydown", function (ev) {
+    var ts = ev.target.closest && ev.target.closest(".ts[data-t]");
+    if (ts && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); openTs(ts); }
+  });
 
   // Seitenangabe anklicken: Folie darunter einblenden (nochmal klicken blendet sie aus).
   article.addEventListener("click", function (ev) {

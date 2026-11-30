@@ -99,9 +99,9 @@
   {% endfor %}
 </details>
 
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<link rel="stylesheet" href="{{ request.state.base }}/static/vendor/katex/katex.min.css">
+<script src="{{ request.state.base }}/static/vendor/katex/katex.min.js"></script>
+<script src="{{ request.state.base }}/static/vendor/cytoscape/cytoscape.min.js"></script>
 <script>
 (function () {
   var data = {{ m|tojson }}, kinds = {{ kinds|tojson }}, base = {{ request.state.base|tojson }};

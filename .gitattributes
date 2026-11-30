@@ -1,3 +1,6 @@
 *.bat text eol=crlf
 *.sh text eol=lf
 *.command text eol=lf
+*.woff2 binary
+*.min.js -diff linguist-vendored
+server/app/static/vendor/** linguist-vendored

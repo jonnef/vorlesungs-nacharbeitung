@@ -1,54 +1,171 @@
 {% extends "base.html" %}
 {% block title %}{{ lec.title }}{% endblock %}
 {% block content %}
-<p class="muted"><a href="{{ request.state.base }}/modules/{{ lec.module_id }}">{{ lec.module }}</a> · {{ lec.source_filename }} · {{ fmt_ts(lec.duration_sec) }}</p>
+<style>
+  .lec-meta { display:flex; gap:6px 10px; align-items:center; flex-wrap:wrap; font-size:14px; color:var(--muted); margin:8px 0 18px; }
+  .lec-meta .sep { color:var(--line); }
+  .lec-actions { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .lec-actions .ghost, .lec-menu > summary { font-size:14px; color:var(--fg); border:1px solid var(--line); background:var(--card);
+    padding:5px 11px; border-radius:8px; text-decoration:none; cursor:pointer; font-weight:500; line-height:1.4; }
+  .lec-menu { position:relative; }
+  .lec-menu > summary { list-style:none; } .lec-menu > summary::-webkit-details-marker { display:none; }
+  .lec-menu .menu { position:absolute; right:0; top:calc(100% + 6px); z-index:15; min-width:250px; background:var(--card);
+    border:1px solid var(--line); border-radius:12px; padding:12px; box-shadow:0 8px 28px rgba(0,0,0,.14);
+    font-size:14px; color:var(--muted); display:flex; flex-direction:column; gap:10px; }
+  .lec-menu .menu form { margin:0; }
+  .lec-grid { display:grid; grid-template-columns:minmax(0,1fr) 240px; gap:32px; align-items:start; }
+  .lec-grid > article.notes { margin:0; padding:28px 34px; font-size:16.5px; line-height:1.7; }
+  .notes > p:first-child { font-size:1.06em; }
+  .notes h2, .notes h3 { scroll-margin-top:16px; }
+  .lec-grid > aside { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow-y:auto; }
+  .toc { font-size:14px; }
+  .toc .h { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:700; margin:4px 0 8px; }
+  .toc a { display:block; color:var(--muted); padding:4px 0 4px 12px; border-left:2px solid var(--line); text-decoration:none;
+           overflow-wrap:anywhere; }
+  .toc a.l3 { padding-left:24px; font-size:13.5px; }
+  .toc a:hover { color:var(--fg); }
+  .toc a.on { color:var(--fg); border-color:var(--accent); font-weight:600; }
+  .lec-box { margin-top:20px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .lec-box div { display:flex; justify-content:space-between; padding:3px 0; color:var(--muted); }
+  .lec-box b { color:var(--fg); font-variant-numeric:tabular-nums; }
+  .lec-box .learn { display:block; text-align:center; margin-top:10px; padding:8px; border-radius:9px; background:var(--accent);
+                    color:#fff; font-weight:600; text-decoration:none; }
+  .toc-mobile { display:none; }
+  @media (max-width: 900px) {
+    .lec-grid { grid-template-columns:1fr; }
+    .lec-grid > aside { display:none; }
+    .lec-grid > article.notes { padding:18px 16px; font-size:16px; }
+    .toc-mobile { display:block; padding:10px 14px; }
+    .toc-mobile > summary { font-weight:600; }
+    .toc-mobile .toc { margin-top:8px; }
+  }
+  .job-note { display:flex; gap:8px 14px; align-items:center; flex-wrap:wrap; }
+</style>
+<div class="crumb"><a href="{{ request.state.base }}/module">Module</a> ›
+  <a href="{{ request.state.base }}/modules/{{ lec.module_id }}">{{ lec.module }}</a> ›</div>
 <h1>{{ lec.title }}</h1>
+{% set labels = {"estimated": "wartet auf Freigabe", "blocked": "Budget reicht nicht", "submitted": "läuft",
+                 "done": "fertig", "failed": "Fehler"} %}
+{% set pill = {"done": "ok", "submitted": "blue", "failed": "warn", "estimated": "warn", "blocked": "warn"} %}
+<div class="lec-meta">
+  {% if job %}<span class="pill {{ pill.get(job.status, 'blue') }}">{{ "✓ " if job.status == "done" }}{{ labels.get(job.status, job.status) }}</span>{% endif %}
+  <span>{{ lec.lecture_date[8:10] }}.{{ lec.lecture_date[5:7] }}.{{ lec.lecture_date[:4] }}</span>
+  <span class="sep">|</span><span>{{ fmt_duration(lec.duration_sec) }}</span>
+  {% if learn.total %}<span class="sep">|</span><span>{{ learn.total }} Karten</span>{% endif %}
+  <span class="lec-actions">
+    {% if notes_html %}
+    <button type="button" class="ghost" data-toggle-all>Alles aufklappen</button>
+    <a class="ghost" href="{{ request.state.base }}/lectures/{{ lec.id }}/notizen.md">↓ Markdown</a>
+    {% endif %}
+    <details class="lec-menu">
+      <summary aria-label="Weitere Aktionen">⋯</summary>
+      <div class="menu">
+        <span>{{ lec.source_filename }}</span>
+        {% if job and not demo %}
+        <span>Job #{{ job.id }} · {{ job.model }} · {{ "{:,}".format(job.input_tokens_est).replace(",", ".") }} Input-Tokens
+          · höchstens {{ "%.2f"|format(job.cost_est_usd) }} USD</span>
+        {% if job.status in ("done", "failed") %}
+        <form method="post" action="{{ request.state.base }}/lectures/{{ lec.id }}/jobs">
+          <button class="secondary">Notizen neu erstellen</button></form>
+        {% endif %}
+        {% endif %}
+        <a href="#transkript" data-open-transcript>Transkript anzeigen</a>
+        <a href="#folien">Folien aus der Vorlesung</a>
+      </div>
+    </details>
+  </span>
+</div>
 
-<div class="card">
-  {% if job %}
-    {% include "_status.html" with context %}
-    {% if not demo %}
-    <span class="muted">Job #{{ job.id }} · {{ job.model }} · {{ "{:,}".format(job.input_tokens_est).replace(",", ".") }} Input-Tokens
-      · höchstens {{ "%.2f"|format(job.cost_est_usd) }} USD</span>
-    {% endif %}
-    {% if job.error %}<p class="err">{{ job.error }}</p>{% endif %}
-    <div style="margin-top:12px">
-    {% if not demo %}
-    {% if job.status in ("estimated", "blocked") %}
-      <form class="inline" method="post" action="{{ request.state.base }}/jobs/{{ job.id }}/submit"><button>Jetzt erstellen</button></form>
-    {% endif %}
-    {% if job.status == "submitted" %}
-      <span class="muted">Batch läuft bei Anthropic (meist unter 1 h).</span>
-      <form class="inline" method="post" action="{{ request.state.base }}/poll"><input type="hidden" name="back" value="/lectures/{{ lec.id }}">
-        <button class="secondary">Jetzt prüfen</button></form>
-    {% endif %}
-    {% if job.status in ("done", "failed") %}
-      <form class="inline" method="post" action="{{ request.state.base }}/lectures/{{ lec.id }}/jobs"><button class="secondary">Neu erstellen</button></form>
-    {% endif %}
-    {% endif %}
-    {% if notes_html %}<a href="{{ request.state.base }}/lectures/{{ lec.id }}/notizen.md" style="margin-left:12px">Markdown herunterladen</a>{% endif %}
-    </div>
-  {% elif not demo %}
+{% if not demo and (not job or job.status != "done" or job.error) %}
+<div class="card job-note">
+  {% if not job %}
+    <span class="muted">Für diese Vorlesung gibt es noch keine Notizen.</span>
     <form method="post" action="{{ request.state.base }}/lectures/{{ lec.id }}/jobs"><button>Kosten schätzen</button></form>
+  {% else %}
+    {% if job.status in ("estimated", "blocked") %}
+      <span>{{ "Wartet auf Freigabe" if job.status == "estimated" else "Budget reicht gerade nicht" }} – höchstens
+        {{ "%.2f"|format(job.cost_est_usd) }} USD.</span>
+      <form method="post" action="{{ request.state.base }}/jobs/{{ job.id }}/submit"><button>Jetzt erstellen</button></form>
+    {% elif job.status == "submitted" %}
+      <span class="muted">Die Notizen entstehen gerade bei Anthropic (meist unter 1 h).</span>
+      <form method="post" action="{{ request.state.base }}/poll"><input type="hidden" name="back" value="/lectures/{{ lec.id }}">
+        <button class="secondary">Jetzt prüfen</button></form>
+    {% elif job.status == "failed" %}
+      <span>Erstellen ist fehlgeschlagen.</span>
+      <form method="post" action="{{ request.state.base }}/lectures/{{ lec.id }}/jobs"><button>Neu versuchen</button></form>
+    {% endif %}
+    {% if job.error %}<p class="err" style="flex-basis:100%;margin:0">{{ job.error }}</p>{% endif %}
   {% endif %}
 </div>
+{% endif %}
 
 {% if newer_pending %}
 <div class="card muted">Eine neue Fassung dieser Notizen wird gerade erstellt – bis sie fertig ist, siehst du die bisherige.</div>
 {% endif %}
 
 {% if warnings %}
-<div class="card warn">
-  <strong>Bitte prüfen:</strong>
+<details class="card warn">
+  <summary><strong>{{ warnings|length }} Quellenangabe{{ "" if warnings|length == 1 else "n" }} bitte prüfen</strong></summary>
   <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul>
-</div>
+</details>
 {% endif %}
 
 {% if notes_html %}
-<div class="notes-tools"><button type="button" class="secondary" data-open>Alles aufklappen</button>
-  <button type="button" class="secondary" data-close>Alles zuklappen</button></div>
-<article class="card notes">{{ notes_html|safe }}</article>
+{% macro toc_list() %}
+  <nav class="toc" aria-label="Inhalt">
+    <div class="h">Inhalt</div>
+    {% for t in toc %}<a href="#{{ t.id }}" class="l{{ t.level }}" data-target="{{ t.id }}">{{ t.text }}</a>{% endfor %}
+  </nav>
+{% endmacro %}
+{% if toc %}<details class="card toc-mobile"><summary>Inhalt ({{ toc|selectattr("level", "equalto", 2)|list|length }} Themen)</summary>{{ toc_list() }}</details>{% endif %}
+<div class="lec-grid">
+  <article class="card notes">{{ notes_html|safe }}</article>
+  <aside>
+    {% if toc %}{{ toc_list() }}{% endif %}
+    <div class="lec-box">
+      <div><span>Karten zu dieser VL</span><b>{{ learn.total }}</b></div>
+      <div><span>davon fällig</span><b>{{ learn.due }}</b></div>
+      <div><span>Glossar-Begriffe</span><b>{{ glossary_terms }}</b></div>
+      {% if learn.total %}<a class="learn" href="{{ request.state.base }}/lernen?vorlesung={{ lec.id }}">Diese VL lernen</a>{% endif %}
+    </div>
+  </aside>
+</div>
 {% set module_id = lec.module_id %}{% set lecture_id = lec.id %}{% include "_notes_assets.html" %}
+<script>
+  // Inhaltsverzeichnis: Abschnitt beim Klick aufklappen, aktuellen Abschnitt beim Scrollen markieren.
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll(".toc a[data-target]"));
+    if (!links.length) return;
+    links.forEach(function (a) {
+      a.addEventListener("click", function () {
+        var h = document.getElementById(a.dataset.target);
+        for (var d = h && h.closest("details"); d; d = d.parentNode.closest("details")) d.open = true;
+        var mobile = a.closest(".toc-mobile");
+        if (mobile) mobile.open = false;
+      });
+    });
+    var heads = links.map(function (a) { return document.getElementById(a.dataset.target); }).filter(Boolean);
+    function mark() {
+      var current = null;
+      heads.forEach(function (h) { if (h.offsetParent !== null && h.getBoundingClientRect().top < 120) current = h; });
+      links.forEach(function (a) { a.classList.toggle("on", !!current && a.dataset.target === current.id); });
+    }
+    window.addEventListener("scroll", mark, { passive: true });
+    document.querySelector("article.notes").addEventListener("toggle", mark, true);
+    mark();
+  })();
+  // Alles auf- bzw. zuklappen mit einem Knopf.
+  (function () {
+    var btn = document.querySelector("[data-toggle-all]"), article = document.querySelector("article.notes");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var open = btn.dataset.state !== "open";
+      article.querySelectorAll("details").forEach(function (d) { d.open = open; });
+      btn.dataset.state = open ? "open" : "";
+      btn.textContent = open ? "Alles zuklappen" : "Alles aufklappen";
+    });
+  })();
+</script>
 <div class="search-nav" hidden><span></span>
   <button type="button" class="secondary" data-prev aria-label="Vorheriger Treffer">‹</button>
   <button type="button" class="secondary" data-next aria-label="Nächster Treffer">›</button>
@@ -128,7 +245,7 @@
 </script>
 {% endif %}
 
-<div class="card">
+<div class="card" id="folien">
   <strong>Folien aus der Vorlesung</strong>
   <span class="muted">· mit den Anmerkungen des Dozenten, erscheinen beim Klick auf eine Seitenangabe über der Skriptseite</span>
   {% if lecture_slides %}
@@ -163,19 +280,29 @@
   </div>
 </details>
 <script>
-  // Sprung aus den Prüfungshinweisen: #t-<Sekunden> öffnet das Transkript an dieser Stelle.
+  // #t-<Sekunden> (Zeitstempel in den Notizen, Sprung aus den Prüfungshinweisen) öffnet das Transkript dort.
   (function () {
-    var m = /^#t-(\d+)$/.exec(location.hash);
-    if (!m) return;
-    var t = Number(m[1]), target = null;
-    document.querySelectorAll(".transcript [data-t]").forEach(function (el) {
-      if (Number(el.dataset.t) <= t) target = el;
+    function jump() {
+      var m = /^#t-(\d+)$/.exec(location.hash);
+      if (!m) return;
+      var t = Number(m[1]), target = null;
+      document.querySelectorAll(".transcript [data-t]").forEach(function (el) {
+        el.classList.remove("hit");
+        if (Number(el.dataset.t) <= t) target = el;
+      });
+      if (!target) return;
+      document.getElementById("transkript").open = true;
+      target.classList.add("hit");
+      if (target.nextElementSibling) target.nextElementSibling.classList.add("hit");
+      var box = target.closest(".transcript");
+      box.scrollIntoView({ block: "start" });
+      box.scrollTop = target.offsetTop - 40;
+    }
+    window.addEventListener("hashchange", jump);
+    jump();
+    document.querySelectorAll("[data-open-transcript]").forEach(function (a) {
+      a.addEventListener("click", function () { document.getElementById("transkript").open = true; });
     });
-    if (!target) return;
-    document.getElementById("transkript").open = true;
-    target.classList.add("hit");
-    if (target.nextElementSibling) target.nextElementSibling.classList.add("hit");
-    target.scrollIntoView({ block: "center" });
   })();
 </script>
 {% endblock %}

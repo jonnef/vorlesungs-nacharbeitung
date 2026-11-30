@@ -12,13 +12,14 @@ Seitenangaben öffnen die Folie.
 """
 
 import re
-from html import escape
+from html import escape, unescape
 
 from markdown_it import MarkdownIt
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 
 from .prompt import PAGE_RE, TS_RE
+from .transcript import parse_ts
 
 # CommonMark wie in üblichen Markdown-Editoren (Listen ohne Leerzeile, 2er-Einrückung),
 # plus Tabellen und $…$/$$…$$-Formeln (im Browser mit KaTeX gesetzt). Kein Roh-HTML.
@@ -96,15 +97,39 @@ def _render_blocks(markdown: str) -> str:
     return "".join(out)
 
 
+TS_HTML = '<span class="ts" data-t="{sec}" title="Stelle im Transkript">{ts}</span>'
+PAGE_HTML = ('<button type="button" class="page" data-k="{k}" data-p="{p}" title="Folie anzeigen">'
+             '{k} S. {p}</button>')
+# Aufeinanderfolgende Quellen (nur durch Leerraum getrennt) bilden eine Gruppe am Satzende.
+CITE = r'(?:<span class="ts" [^>]*>[^<]*</span>|<button type="button" class="page" [^>]*>[^<]*</button>)'
+CITE_GROUP_RE = re.compile(rf"\s*{CITE}(?:\s*{CITE})*")
+
+
 def render_notes(markdown: str) -> str:
-    """Markdown → HTML; Zeitstempel und Seitenangaben werden hervorgehoben."""
+    """Markdown → HTML; Zeitstempel und Seitenangaben werden zu kleinen Quellen-Chips."""
     html = _render_blocks(markdown)
-    html = TS_RE.sub(r'<span class="ts">[\1]</span>', html)
-    return PAGE_RE.sub(
-        lambda m: f'<button type="button" class="page" data-k="{escape(m.group(1))}" data-p="{escape(m.group(2))}"'
-                  f' title="Folie anzeigen">[{m.group(1)} S. {m.group(2)}]</button>',
-        html,
-    )
+    html = TS_RE.sub(lambda m: TS_HTML.format(sec=parse_ts(m.group(1)), ts=m.group(1)), html)
+    html = PAGE_RE.sub(lambda m: PAGE_HTML.format(k=escape(m.group(1)), p=escape(m.group(2))), html)
+    return CITE_GROUP_RE.sub(lambda m: f'<span class="src">{m.group(0).strip()}</span>', html)
+
+
+def strip_title(markdown: str) -> str:
+    """Entfernt die erste Überschrift „# …“, wenn die Seite den Titel schon zeigt."""
+    return re.sub(r"\A\s*# [^\n]*\n?", "", markdown, count=1)
+
+
+def with_toc(html: str) -> tuple[str, list[dict]]:
+    """Gibt ## und ### Sprungmarken (id="abschnitt-N") und liefert das Inhaltsverzeichnis dazu."""
+    toc: list[dict] = []
+
+    def anchor(m: re.Match) -> str:
+        text = unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+        if not text:
+            return m.group(0)
+        toc.append({"level": int(m.group(1)), "text": text, "id": f"abschnitt-{len(toc) + 1}"})
+        return f'<h{m.group(1)} id="{toc[-1]["id"]}">{m.group(2)}</h{m.group(1)}>'
+
+    return re.sub(r"<h([23])>(.*?)</h\1>", anchor, html, flags=re.S), toc
 
 
 def render_inline(text: str) -> str:

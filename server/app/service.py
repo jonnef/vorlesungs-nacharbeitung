@@ -634,8 +634,12 @@ class Service:
         log.info("Karteikarten (Job %s) fertig: %d neu", job["id"], len(new))
 
     @staticmethod
-    def _card_where(module_id: int | None, kind: str | None, no_calculator: bool) -> tuple[str, list]:
+    def _card_where(module_id: int | None, kind: str | None, no_calculator: bool,
+                    lecture_id: int | None = None) -> tuple[str, list]:
         where, args = ["c.suspended = 0", "c.deleted_at IS NULL"], []
+        if lecture_id:
+            where.append("c.lecture_id = ?")
+            args.append(lecture_id)
         if module_id:
             where.append("c.module_id = ?")
             args.append(module_id)
@@ -653,9 +657,9 @@ class Service:
         return max(0, self.settings.new_cards_per_day - seen)
 
     def learning_counts(self, today, module_id: int | None = None, kind: str | None = None,
-                        no_calculator: bool = False) -> dict:
+                        no_calculator: bool = False, lecture_id: int | None = None) -> dict:
         """Fällige Wiederholungen, heute noch mögliche neue Karten und Gesamtzahl für die Auswahl."""
-        where, args = self._card_where(module_id, kind, no_calculator)
+        where, args = self._card_where(module_id, kind, no_calculator, lecture_id)
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS total,"
@@ -668,9 +672,9 @@ class Service:
                 "new": min(row["new"], self.new_cards_left_today(today)), "reviewed_today": reviewed}
 
     def next_card(self, today, module_id: int | None = None, kind: str | None = None,
-                  no_calculator: bool = False) -> dict | None:
+                  no_calculator: bool = False, lecture_id: int | None = None) -> dict | None:
         """Reihenfolge: fällige Wiederholungen, dann neue Karten (Tageslimit), dann heute vergessene."""
-        where, args = self._card_where(module_id, kind, no_calculator)
+        where, args = self._card_where(module_id, kind, no_calculator, lecture_id)
         t = today.isoformat()
         queries = [
             ("c.last_reviewed IS NOT NULL AND c.due <= ? AND substr(c.last_reviewed, 1, 10) < ?",

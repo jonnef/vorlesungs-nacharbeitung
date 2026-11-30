@@ -197,12 +197,22 @@ Mit Klausurtermin passt sich auch das Lernen an:
 
 ## Lesen in der Weboberfläche
 
-- **Aufklappen:** Jeder Abschnitt (## und ###) lässt sich einklappen, dazu „Alles auf-/zuklappen“.
+- **Inhaltsverzeichnis:** Am Mac steht rechts neben den Notizen das Inhaltsverzeichnis (der aktuelle
+  Abschnitt ist markiert), darunter Karten, fällige Karten und Glossarbegriffe der Vorlesung mit
+  „Diese VL lernen“ – das startet „Lernen“ nur mit den Karten dieser Vorlesung. Auf dem Handy liegt das
+  Inhaltsverzeichnis aufklappbar über den Notizen.
+- **Quellen** stehen als kleine graue Chips am Satzende: `▶ 00:05:00` springt im Transkript (unten auf
+  der Seite) an die Stelle, `Skript S. 3` blendet die Folie ein. In der Klausurvorbereitung führt
+  `▶ V2 00:05:00` direkt an die Stelle im Transkript der Vorlesung.
+- **Aufklappen:** Jeder Abschnitt (## und ###) lässt sich einklappen, dazu „Alles aufklappen“ oben rechts.
+  Unter „⋯“ stehen Job-Details, „Notizen neu erstellen“, Transkript und Vorlesungsfolien.
 - **Beispiele, Herleitungen, Musterlösungen** stehen in zugeklappten Kästen direkt beim Thema –
   erst selbst überlegen, dann aufklappen. Beispiele des Dozenten tragen einen Zeitstempel, selbst
   ausgedachte sind als „(eigenes Beispiel)“ markiert.
 - **Diagramme** (Abläufe, Zusammenhänge, Einteilungen, Funktionsverläufe) zeichnet der Browser
   aus Mermaid-Code, den Claude in die Notizen schreibt.
+- **Formeln und Diagramme** funktionieren auch ohne Internet: KaTeX, Mermaid und Cytoscape (Concept Map)
+  liegen mit auf dem Pi (`server/app/static/vendor/`).
 - **Folien:** Ein Klick auf eine Seitenangabe wie `[Skript S. 12]` blendet die Seite aus dem
   Dozenten-PDF ein (der Pi rendert sie einmal und speichert sie zwischen).
 - In den Markdown-Dateien stehen die Kästen in Obsidian-Schreibweise (`> [!example]- …`).

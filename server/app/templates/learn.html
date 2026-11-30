@@ -89,6 +89,11 @@
     {% endfor %}
   </span>
   <label class="check"><input type="checkbox" name="ohne_tr" value="1"{% if f.ohne_tr %} checked{% endif %}> Ohne Taschenrechner</label>
+  {% if f.vorlesung %}
+  <input type="hidden" name="vorlesung" value="{{ f.vorlesung }}" id="filter-vorlesung">
+  <span class="pill blue">Nur {{ f.vorlesung_titel }}
+    <a href="{{ request.state.base }}/lernen?modul={{ f.modul }}" aria-label="Filter „Vorlesung“ entfernen" style="text-decoration:none">✕</a></span>
+  {% endif %}
   <noscript><input type="submit" value="Anzeigen"></noscript>
   <div class="counts muted" style="flex-basis:100%">
     <span>Fällig <strong>{{ counts.due }}</strong></span>
@@ -141,6 +146,7 @@
       <form method="post" action="{{ request.state.base }}/lernen/{{ card.id }}/bewerten" class="grades">
         <input type="hidden" name="modul" value="{{ f.modul or '' }}"><input type="hidden" name="art" value="{{ f.art }}">
         <input type="hidden" name="ohne_tr" value="{{ '1' if f.ohne_tr else '' }}">
+        <input type="hidden" name="vorlesung" value="{{ f.vorlesung or '' }}">
         {% for g, label, interval in view.grades %}
         <button name="grade" value="{{ g }}" class="g{{ g }}" data-key="{{ g }}">{{ label }}<small>{{ interval }}</small></button>
         {% endfor %}
@@ -170,7 +176,7 @@
 {% else %}
 <div class="card">
   {% if counts.total == 0 %}
-    <p style="margin:0"><strong>Noch keine Karten{% if f.modul or f.art or f.ohne_tr %} für diese Auswahl{% endif %}.</strong></p>
+    <p style="margin:0"><strong>Noch keine Karten{% if f.modul or f.art or f.ohne_tr or f.vorlesung %} für diese Auswahl{% endif %}.</strong></p>
     <p class="muted" style="margin-bottom:0">Karteikarten und Übungsaufgaben entstehen automatisch, sobald eine Vorlesung fertige Notizen hat.</p>
   {% elif counts.new_total and not counts.new %}
     <p style="margin:0"><strong>Geschafft für heute.</strong></p>
@@ -204,7 +210,12 @@
 <script>
   (function () {
     var form = document.getElementById("filters");
-    form.addEventListener("change", function () { form.submit(); });
+    form.addEventListener("change", function (ev) {
+      // Anderes Modul gewählt: Einschränkung auf eine Vorlesung aufheben.
+      var lec = document.getElementById("filter-vorlesung");
+      if (lec && ev.target.name === "modul") lec.remove();
+      form.submit();
+    });
     var answer = document.getElementById("answer");
     if (!answer) return;
     setupCheck(answer);

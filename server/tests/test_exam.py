@@ -34,8 +34,8 @@ def test_validate_and_links():
     warnings = exam.validate("[V1 00:10:00] [V2 00:01:00] [V1 02:00:00]", lectures)
     assert len(warnings) == 2
     html = exam.link_citations("<p>[V1 00:10:00] [V7 00:00:01]</p>", [42], "/vorlesungen")
-    assert '<a class="ts" href="/vorlesungen/lectures/42">[V1 00:10:00]</a>' in html
-    assert '<span class="ts">[V7 00:00:01]</span>' in html
+    assert '<span class="src"><a class="ts" href="/vorlesungen/lectures/42#t-600">V1 00:10:00</a></span>' in html
+    assert '<span class="src"><span class="ts">V7 00:00:01</span></span>' in html
     assert exam.legend([{"title": "A"}, {"title": "B"}]) == "> **Vorlesungen:** V1 = A · V2 = B"
 
 
@@ -67,7 +67,7 @@ def test_exam_grows_with_lectures(client, fake_client):
 
     # Weboberfläche, Download, API für den Watcher
     page = client.get("/modules/1/klausur").text
-    assert f'href="/lectures/{first}">[V1 00:00:40]</a>' in page and "task-list-item-checkbox" in page
+    assert f'href="/lectures/{first}#t-40">V1 00:00:40</a>' in page and "task-list-item-checkbox" in page
     assert "Klausurvorbereitung" in client.get("/modules/1").text
     md = client.get("/modules/1/klausur.md")
     assert md.headers["content-disposition"].startswith("attachment") and "V2 = VL 01" in md.text

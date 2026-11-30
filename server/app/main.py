@@ -15,13 +15,14 @@ import anthropic
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from . import answercheck, cards, conceptmap, demo, exam, glossary, hints, ordering, search, slides, speech
 from .config import settings
 from .db import Database
-from .render import render_inline, render_notes
+from .render import render_inline, render_notes, strip_title, with_toc
 from .service import BudgetError, Service, api_error_text
 from .transcript import fmt_ts
 
@@ -66,6 +67,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Vorlesungs-Nacharbeitung", lifespan=lifespan)
+# Mitgelieferte Bibliotheken (KaTeX, Mermaid, Cytoscape) – kein CDN nötig, funktioniert auch offline.
+app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 # Hinter Caddy läuft die App unter einem Unterpfad (z. B. /vorlesungen). Caddy entfernt ihn und
 # meldet ihn per X-Forwarded-Prefix; Links und Weiterleitungen setzen ihn wieder davor. Direkt
@@ -542,29 +545,38 @@ def conceptmap_regenerate(request: Request, module_id: int):
 
 # ---------- Lernen ----------
 
-def _learn_filters(modul: str, art: str, ohne_tr: str) -> dict:
-    """Auswahl beim Lernen: Modul (leer = alle), Art (leer = beides), nur ohne Taschenrechner."""
-    return {"modul": int(modul) if modul.isdigit() else None,
-            "art": art if art in cards.KINDS else "",
-            "ohne_tr": ohne_tr in ("1", "on", "true")}
+def _learn_filters(modul: str, art: str, ohne_tr: str, vorlesung: str = "") -> dict:
+    """Auswahl beim Lernen: Modul (leer = alle), Art (leer = beides), nur ohne Taschenrechner,
+    optional nur eine Vorlesung (dann gehört das Modul dazu)."""
+    f = {"modul": int(modul) if modul.isdigit() else None,
+         "art": art if art in cards.KINDS else "",
+         "ohne_tr": ohne_tr in ("1", "on", "true"),
+         "vorlesung": None, "vorlesung_titel": ""}
+    if vorlesung.isdigit():
+        with service.db.connect() as conn:
+            row = conn.execute("SELECT id, module_id, title FROM lectures WHERE id = ?", (int(vorlesung),)).fetchone()
+        if row:
+            f.update(vorlesung=row["id"], vorlesung_titel=row["title"], modul=row["module_id"])
+    return f
 
 
 def _learn_query(f: dict) -> str:
-    params = {k: v for k, v in (("modul", f["modul"] or ""), ("art", f["art"]), ("ohne_tr", "1" if f["ohne_tr"] else ""))
-              if v}
+    params = {k: v for k, v in (("modul", f["modul"] or ""), ("art", f["art"]), ("ohne_tr", "1" if f["ohne_tr"] else ""),
+                                ("vorlesung", f["vorlesung"] or "")) if v}
     return ("?" + urlencode(params)) if params else ""
 
 
 @app.get("/lernen", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
-def learn_page(request: Request, modul: str = "", art: str = "", ohne_tr: str = "", nr: int = 0):
-    f = _learn_filters(modul, art, ohne_tr)
+def learn_page(request: Request, modul: str = "", art: str = "", ohne_tr: str = "", vorlesung: str = "", nr: int = 0):
+    f = _learn_filters(modul, art, ohne_tr, vorlesung)
     today = date.today()
-    sel = {"module_id": f["modul"], "kind": f["art"] or None, "no_calculator": f["ohne_tr"]}
+    sel = {"module_id": f["modul"], "kind": f["art"] or None, "no_calculator": f["ohne_tr"],
+           "lecture_id": f["vorlesung"]}
     card = service.next_card(today, **sel)
     demo_count = 0
     if settings.demo_mode:
         # Vorschau: Lernstand wird nicht gespeichert, „Nächste Karte“ blättert durch die Beispiele.
-        where, args = service._card_where(sel["module_id"], sel["kind"], sel["no_calculator"])
+        where, args = service._card_where(sel["module_id"], sel["kind"], sel["no_calculator"], sel["lecture_id"])
         ids = [r["id"] for r in _all(f"SELECT c.id FROM cards c WHERE {where} ORDER BY c.id", *args)]
         demo_count = len(ids)
         card = service.card(ids[nr % len(ids)]) if ids else None
@@ -585,12 +597,12 @@ def learn_page(request: Request, modul: str = "", art: str = "", ohne_tr: str = 
 
 @app.post("/lernen/{card_id}/bewerten", dependencies=[Depends(web_auth)])
 def learn_grade(request: Request, card_id: int, grade: int = Form(...), modul: str = Form(""),
-                art: str = Form(""), ohne_tr: str = Form("")):
+                art: str = Form(""), ohne_tr: str = Form(""), vorlesung: str = Form("")):
     try:
         service.review_card(card_id, grade, date.today())
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return _redirect(request, "/lernen" + _learn_query(_learn_filters(modul, art, ohne_tr)))
+    return _redirect(request, "/lernen" + _learn_query(_learn_filters(modul, art, ohne_tr, vorlesung)))
 
 
 class AnswerIn(BaseModel):
@@ -815,13 +827,19 @@ def lecture_page(request: Request, lecture_id: int):
                " WHERE l.id = ?", lecture_id)
     job = service.latest_job(lecture_id)
     notes = service.latest_notes(lecture_id)
-    notes_html = render_notes(notes["notes_md"]) if notes else None
+    notes_html, toc = with_toc(render_notes(strip_title(notes["notes_md"]))) if notes else (None, [])
     warnings = json.loads(notes["warnings_json"]) if notes and notes.get("warnings_json") else []
     segments = json.loads(lec.pop("segments_json"))
+    ordering.annotate([lec])
+    module = _get("SELECT * FROM modules WHERE id = ?", lec["module_id"])
     if notes and not settings.demo_mode:
         service.mark_notes_read(lecture_id, notes["id"])
+    today = date.today()
+    learn = service.learning_counts(today, lecture_id=lecture_id)
+    glossary_terms = _get("SELECT COUNT(DISTINCT norm) AS n FROM glossary_entries WHERE lecture_id = ?", lecture_id)["n"]
     return templates.TemplateResponse(request, "lecture.html", {
-        "lec": lec, "job": job, "notes": notes, "notes_html": notes_html, "warnings": warnings,
+        "lec": lec, "module": module, "job": job, "notes": notes, "notes_html": notes_html, "toc": toc,
+        "warnings": warnings, "learn": learn, "glossary_terms": glossary_terms,
         "newer_pending": bool(job and notes and job["id"] != notes["id"]),
         "lecture_slides": service.lecture_slides_of(lecture_id=lecture_id),
         "segments": segments, "b": _budget()})

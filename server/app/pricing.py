@@ -43,6 +43,10 @@ def cost_usd(
     return total * (BATCH_FACTOR if batch else 1.0)
 
 
+# Höchstens so viele Ausgabe-Tokens (Antwort + Denkprozess) erlauben die aktuellen Modelle pro Antwort.
+MAX_OUTPUT_TOKENS = 128_000
+
+
 def worst_case_usd(model: str, input_tokens: int, max_output_tokens: int, batch: bool = True) -> float:
     """Obergrenze: alle Input-Tokens + voll ausgeschöpftes max_tokens (inkl. Denkprozess)."""
     return cost_usd(model, input_tokens, max_output_tokens, batch=batch)

@@ -372,6 +372,15 @@ Die Tests ersetzen den Claude-Client durch eine Attrappe und kosten nichts.
 
 ## Einstellungen (`server/.env`)
 
+**Token-Deckel:** Jeder `…_MAX_TOKENS`-Wert begrenzt Antwort *und* Denkprozess. Wird eine Antwort beim
+Deckel abgeschnitten, startet die App für Glossar, Prüfungshinweise, Karteikarten, Kartenprüfung,
+Concept Map und Klausurvorbereitung automatisch einen neuen Versuch mit doppeltem Deckel (bis zur
+Modellgrenze von 128 000 Tokens; das Monatsbudget gilt wie immer). Eine abgeschnittene
+Klausurvorbereitung bleibt so lange sichtbar. Notizen werden nicht automatisch wiederholt (das zöge
+Glossar, Karten und Hinweise mit sich) – dort bei Bedarf `MAX_OUTPUT_TOKENS` erhöhen und „Neu erstellen“.
+Höhere Deckel kosten nur, was tatsächlich erzeugt wird; sie erhöhen aber die vorab reservierten
+Höchstkosten eines Auftrags.
+
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `CLAUDE_MODEL` | `claude-opus-5` | Modell für die Notizen |
@@ -395,12 +404,12 @@ Die Tests ersetzen den Claude-Client durch eine Attrappe und kosten nichts.
 | `WHISPER_BEAM` | `1` | `1` = schnell, `5` = etwas genauer und langsamer |
 | `WHISPER_THREADS` | `4` | CPU-Kerne für die Spracherkennung |
 | `CARDS_EFFORT` | `medium` | Denkaufwand für Karteikarten und Übungsaufgaben |
-| `CARDS_MAX_TOKENS` | `20000` | Deckel für die Karteikarten-Antwort |
+| `CARDS_MAX_TOKENS` | `32000` | Deckel für die Karteikarten-Antwort (inkl. Denkprozess) |
 | `CARDS_SCRIPT_TOKENS` | `15000` | Wie viele Tokens zitierter Skriptseiten mitgeschickt werden |
 | `NEW_CARDS_PER_DAY` | `20` | Neue Karten pro Tag beim Lernen (über alle Module) |
 | `HINTS_EFFORT` | `medium` | Denkaufwand für die Prüfungshinweise |
 | `HINTS_MAX_TOKENS` | `8000` | Deckel für die Prüfungshinweise einer Vorlesung |
 | `EXAM_EFFORT` | `high` | Denkaufwand für die Klausurvorbereitung |
-| `EXAM_MAX_TOKENS` | `32000` | Deckel für die Klausurvorbereitung |
+| `EXAM_MAX_TOKENS` | `64000` | Deckel für die Klausurvorbereitung (inkl. Denkprozess) |
 | `API_TOKEN` | – | gemeinsamer Schlüssel für den Mac-Watcher |
 | `WEB_PASSWORD` | – | optionales Passwort für die Weboberfläche |

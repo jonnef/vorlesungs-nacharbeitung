@@ -1288,6 +1288,11 @@ class Service:
             self._set(job["id"], status="failed", error="Claude hat die Anfrage abgelehnt (refusal).")
             return
         text = "".join(b.text for b in msg.content if b.type == "text").strip()
+        retry_id = None
+        if msg.stop_reason == "max_tokens" and job["kind"] in self.RETRY_KINDS:
+            retry_id = self._retry_truncated(job)
+            if retry_id and job["kind"] != "exam":
+                return  # Exam: die abgeschnittene Fassung bleibt sichtbar, bis der neue Versuch fertig ist
         if job["kind"] == "glossary":
             if msg.stop_reason == "max_tokens":
                 self._set(job["id"], status="failed",
@@ -1346,7 +1351,9 @@ class Service:
                             for lecture_id, *_ in sources]
             warnings = exam.validate(text, lectures)
             if msg.stop_reason == "max_tokens":
-                warnings.insert(0, "Antwort wurde beim Token-Deckel abgeschnitten (EXAM_MAX_TOKENS erhöhen).")
+                warnings.insert(0, "Antwort wurde beim Token-Deckel abgeschnitten – wird automatisch mit höherem Deckel "
+                                   "neu erstellt." if retry_id else
+                                   "Antwort wurde beim Token-Deckel abgeschnitten (EXAM_MAX_TOKENS erhöhen).")
             self._set(job["id"], status="done", notes_md=text, warnings_json=json.dumps(warnings), error=None)
             log.info("Klausurvorbereitung (Job %s) fertig, %.3f USD", job["id"], cost)
             return
@@ -1362,6 +1369,58 @@ class Service:
         self._set(job["id"], status="done", notes_md=notes, warnings_json=json.dumps(warnings), error=None)
         log.info("Job %s fertig, %.3f USD", job["id"], cost)
         # Das Glossar dieser Fassung legt der Hintergrund-Worker an (ensure_glossary_jobs).
+
+    # Bei diesen Arten wird eine am Token-Deckel abgeschnittene Antwort automatisch mit doppeltem Deckel
+    # wiederholt. Notizen nicht: eine neue Fassung zöge Glossar, Karten und Hinweise mit sich.
+    RETRY_KINDS = ("glossary", "hints", "cards", "cardcheck", "conceptmap", "exam")
+
+    def _retry_truncated(self, job: dict) -> int | None:
+        """Neuer Versuch desselben Auftrags mit doppeltem Deckel (bis zur Modellgrenze).
+
+        Quellen (source_job_id, source_ids) werden übernommen – so legen die ensure_*-Schritte keinen
+        zusätzlichen Auftrag an. Das Monatsbudget gilt wie immer (Höchstkosten vorab).
+        """
+        params = json.loads(job["request_json"])
+        old = int(params.get("max_tokens", 0))
+        new = min(old * 2, pricing.MAX_OUTPUT_TOKENS)
+        if new <= old:
+            log.warning("Job %s auch mit %d Tokens abgeschnitten – keine weitere Wiederholung", job["id"], old)
+            return None
+        params["max_tokens"] = new
+        try:
+            retry_id = self._insert_job(job["lecture_id"], job["kind"], params, json.loads(job["pages_json"]),
+                                        source_job_id=job["source_job_id"],
+                                        source_ids=json.loads(job["source_ids"]) if job["source_ids"] else None)
+        except anthropic.APIError as e:
+            log.error("Wiederholung von Job %s nicht angelegt: %s", job["id"], api_error_text(e))
+            return None
+        note = (f"Beim Token-Deckel ({old:,} Tokens) abgeschnitten – automatisch neu mit {new:,} Tokens "
+                f"(Job #{retry_id}).").replace(",", ".")
+        if job["status"] == "done":
+            self._set(job["id"], error=note)
+        else:
+            self._set(job["id"], status="failed", error=note)
+        log.info("Job %s (%s) abgeschnitten, neuer Versuch #%s mit %d Tokens", job["id"], job["kind"], retry_id, new)
+        return retry_id
+
+    def retry_truncated_jobs(self) -> None:
+        """Holt früher abgeschnittene Aufträge nach (z. B. vor diesem Update), jeweils nur den neuesten
+        seiner Art und Quelle. Eine Klausurvorbereitung, die abgeschnitten als fertig gilt, zählt mit."""
+        kinds = ", ".join(f"'{k}'" for k in self.RETRY_KINDS)
+        module_kinds = ", ".join(f"'{k}'" for k in self.MODULE_JOB_KINDS)
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT j.* FROM jobs j JOIN lectures l ON l.id = j.lecture_id"
+                f" WHERE j.kind IN ({kinds}) AND ("
+                "   (j.status = 'failed' AND j.error LIKE '%Token-Deckel%' AND j.error NOT LIKE '%automatisch neu%')"
+                "   OR (j.kind = 'exam' AND j.status = 'done' AND j.warnings_json LIKE '%Token-Deckel abgeschnitten (%'"
+                "       AND j.error IS NULL))"
+                " AND NOT EXISTS (SELECT 1 FROM jobs n JOIN lectures nl ON nl.id = n.lecture_id"
+                "   WHERE n.kind = j.kind AND n.id > j.id"
+                f"   AND (n.lecture_id = j.lecture_id OR (j.kind IN ({module_kinds}) AND nl.module_id = l.module_id)))"
+                " ORDER BY j.id")]
+        for job in rows:
+            self._retry_truncated(job)
 
     def _set(self, job_id: int, **fields) -> None:
         fields["updated_at"] = now()

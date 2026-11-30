@@ -56,7 +56,7 @@ def test_chat_check_and_discussion(client, fake_client, sample_pdf):
     assert f"Antwort besprochen (Karte {karte['id']})" in client.get("/kosten").text
 
     page = client.get("/lernen?art=karte").text
-    assert 'id="chat-text"' in page and "Antwort besprechen" in page and "Rückfrage" not in page
+    assert 'id="chat-text"' in page and 'id="talk-type"' in page and "Antwort besprechen" in page and "Rückfrage" not in page
 
 
 def test_invalid_history_rejected(client, fake_client, sample_pdf):

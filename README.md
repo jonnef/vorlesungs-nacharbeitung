@@ -279,8 +279,13 @@ einem gemeinsamen Stapel:
   nächste, damit man den Rechenweg übt und nicht das Ergebnis auswendig lernt.
 - Aufgaben, die einen Taschenrechner brauchen, sind markiert. Mit „Ohne Taschenrechner“ blendet
   man sie aus, z. B. unterwegs. Außerdem lässt sich nach Modul und Art (Karten/Aufgaben) filtern.
+- **Aufbau:** Die Karte steht ganz oben, darunter „Antwort zeigen“ sowie „🎤 Sprechen“ und „✍︎ Tippen“
+  (bei Aufgaben „📷 Foto vom Rechenweg“). Sobald du antwortest, rutschen Lösung und Bewertung unter
+  das Gespräch, damit du nach Claudes Einschätzung direkt bewerten kannst. Modul, Art und „Ohne
+  Taschenrechner“ stecken im Knopf oben rechts. Unter der Karte zeigen Balken den Fortschritt für heute
+  und bis zur Klausur.
 - Wiederholt wird wie bei Anki: Lösung aufdecken, dann „Nochmal“, „Schwer“, „Gut“ oder
-  „Leicht“ (auch mit den Tasten 1–4). Pro Tag kommen höchstens `NEW_CARDS_PER_DAY` neue Karten dazu.
+  „Leicht“ (auch mit den Tasten 1–4). Leertaste deckt die Lösung auf. Pro Tag kommen höchstens `NEW_CARDS_PER_DAY` neue Karten dazu.
 - Karten **archivieren** (kommen nicht mehr dran, wiederherstellbar) oder **löschen** (endgültig;
   entstehen auch bei einer neuen Fassung der Notizen nicht wieder) – direkt beim Lernen oder unter
   „Karten verwalten“, wo alle Karten nach Modul, aktiv/archiviert und per Suche aufgelistet sind.

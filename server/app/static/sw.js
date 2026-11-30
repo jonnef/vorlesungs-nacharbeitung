@@ -97,3 +97,34 @@ self.addEventListener("fetch", (event) => {
   if (path.includes("/folie/") && path.endsWith(".png")) { event.respondWith(image(request)); return; }
   if (request.mode === "navigate") { event.respondWith(page(request, path === "/lernen")); return; }
 });
+
+// ---------- Mitteilungen ----------
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { titel: event.data && event.data.text() }; }
+  event.waitUntil(self.registration.showNotification(data.titel || "Vorlesungen", {
+    body: data.text || "",
+    icon: BASE + "/static/icons/icon-192.png",
+    badge: BASE + "/static/icons/icon-192.png",
+    tag: data.tag || undefined,
+    renotify: !!data.tag,
+    data: { url: BASE + (data.url || "/") },
+  }));
+});
+
+// Antippen: offenes Fenster der App nach vorn holen und dorthin wechseln, sonst neu öffnen.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || BASE + "/";
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const w of wins) {
+      if (new URL(w.url).pathname.startsWith(BASE + "/")) {
+        await w.focus();
+        if ("navigate" in w) return w.navigate(url);
+        return;
+      }
+    }
+    return self.clients.openWindow(url);
+  })());
+});

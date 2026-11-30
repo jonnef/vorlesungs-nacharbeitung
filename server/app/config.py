@@ -30,6 +30,10 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(_env("DATA_DIR", str(BASE_DIR / "data"))))
     # Token, mit dem sich der Mac-Watcher an der API anmeldet.
     api_token: str = field(default_factory=lambda: _env("API_TOKEN", ""))
+    # Mitteilungen aufs Handy: Uhrzeit der täglichen Erinnerung („HH:MM“, leer = aus) und Kontakt,
+    # den der Push-Dienst (Apple/Google) im Absender sieht – eine eigene Mail-Adresse ist am sichersten.
+    push_reminder_time: str = field(default_factory=lambda: _env("PUSH_REMINDER_TIME", "18:00"))
+    push_contact: str = field(default_factory=lambda: _env("PUSH_CONTACT", "mailto:vorlesungen@example.org"))
     # Optionales Passwort für die Weboberfläche (HTTP Basic Auth, Benutzername beliebig).
     web_password: str = field(default_factory=lambda: _env("WEB_PASSWORD", ""))
 

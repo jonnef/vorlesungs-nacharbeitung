@@ -50,7 +50,7 @@ class Settings:
 
     # Klausurvorbereitung pro Modul (fasst alle Notizen zusammen).
     exam_effort: str = field(default_factory=lambda: _env("EXAM_EFFORT", "high"))
-    exam_max_tokens: int = field(default_factory=lambda: int(_env("EXAM_MAX_TOKENS", "32000")))
+    exam_max_tokens: int = field(default_factory=lambda: int(_env("EXAM_MAX_TOKENS", "64000")))
 
     # Concept Map pro Modul (aus den Glossareinträgen).
     conceptmap_effort: str = field(default_factory=lambda: _env("CONCEPTMAP_EFFORT", "medium"))
@@ -61,7 +61,7 @@ class Settings:
 
     # Karteikarten und Übungsaufgaben pro Vorlesung (aus Notizen + zitierten Skriptseiten).
     cards_effort: str = field(default_factory=lambda: _env("CARDS_EFFORT", "medium"))
-    cards_max_tokens: int = field(default_factory=lambda: int(_env("CARDS_MAX_TOKENS", "20000")))
+    cards_max_tokens: int = field(default_factory=lambda: int(_env("CARDS_MAX_TOKENS", "32000")))
     cards_script_tokens: int = field(default_factory=lambda: int(_env("CARDS_SCRIPT_TOKENS", "15000")))
     # Automatisches Aussortieren (Organisatorisches, laut Dozent nicht klausurrelevant).
     cardcheck_effort: str = field(default_factory=lambda: _env("CARDCHECK_EFFORT", "medium"))

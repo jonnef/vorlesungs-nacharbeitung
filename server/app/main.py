@@ -43,7 +43,7 @@ templates.env.globals["photo_placeholder"] = answercheck.PHOTO_PLACEHOLDER
 def _worker(stop: threading.Event) -> None:
     while not stop.wait(settings.poll_interval_sec):
         # Jeder Schritt einzeln, damit ein Fehler (z. B. beim Glossar) die übrigen nicht blockiert.
-        for step in (service.poll_jobs, service.ensure_glossary_jobs, service.ensure_conceptmap_jobs,
+        for step in (service.poll_jobs, service.retry_truncated_jobs, service.ensure_glossary_jobs, service.ensure_conceptmap_jobs,
                      service.ensure_hint_jobs,
                      service.ensure_card_jobs, service.ensure_cardcheck_jobs, service.ensure_exam_jobs):
             try:

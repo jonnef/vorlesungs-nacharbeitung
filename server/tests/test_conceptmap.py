@@ -59,7 +59,7 @@ def test_conceptmap_flow(client, fake_client):
     assert len(_maps()) == 3
 
 
-def test_retry_after_token_limit_once_limit_is_higher(client, fake_client):
+def test_truncated_conceptmap_is_retried_with_doubled_limit(client, fake_client):
     _post_lecture(client, "VL01.mp4")
     fake_client.finished = True
     main.service.poll_jobs()
@@ -71,23 +71,18 @@ def test_retry_after_token_limit_once_limit_is_higher(client, fake_client):
         fake_client.stop_reason = "max_tokens"
         main.service.ensure_conceptmap_jobs()
         main.service.poll_jobs()
-        [failed] = _maps()
-        assert failed["status"] == "failed" and "Token-Deckel" in failed["error"]
-        page = client.get("/modules/1/concept-map").text
-        assert "Erneut versuchen" in page
-
-        # Gleicher Deckel → kein automatischer neuer Versuch (keine laufenden Kosten)
+        first, retry = _maps()
+        assert first["status"] == "failed" and "automatisch neu mit 32.000 Tokens" in first["error"]
+        assert json.loads(retry["request_json"])["max_tokens"] == 32000 and retry["status"] == "submitted"
+        # Der neue Versuch hat dieselben Quellen → kein zusätzlicher Auftrag
         main.service.ensure_conceptmap_jobs()
-        assert len(_maps()) == 1
+        assert len(_maps()) == 2
 
-        # Höherer Deckel → genau ein neuer Versuch, der klappt
         fake_client.stop_reason = "end_turn"
-        main.settings.conceptmap_max_tokens = 32000
-        main.service.ensure_conceptmap_jobs()
         main.service.poll_jobs()
-        assert len(_maps()) == 2 and _maps()[-1]["status"] == "done"
-        assert json.loads(_maps()[-1]["request_json"])["max_tokens"] == 32000
+        assert _maps()[-1]["status"] == "done" and len(_maps()) == 2
         main.service.ensure_conceptmap_jobs()
+        main.service.retry_truncated_jobs()
         assert len(_maps()) == 2
     finally:
         main.settings.conceptmap_max_tokens = old_limit

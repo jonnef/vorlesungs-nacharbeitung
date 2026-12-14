@@ -61,6 +61,10 @@ class Settings:
     practice_exam_effort: str = field(default_factory=lambda: _env("PROBEKLAUSUR_EFFORT", "high"))
     practice_exam_read_max_tokens: int = field(default_factory=lambda: int(_env("PROBEKLAUSUR_EINLESEN_MAX_TOKENS", "32000")))
     practice_exam_new_max_tokens: int = field(default_factory=lambda: int(_env("PROBEKLAUSUR_NEU_MAX_TOKENS", "48000")))
+    # Korrektur der eigenen Lösungen (sofort, ohne Batch-API, damit das Ergebnis gleich da ist).
+    practice_grade_model: str = field(default_factory=lambda: _env("PROBEKLAUSUR_KORREKTUR_MODEL", "claude-sonnet-5-5"))
+    practice_grade_effort: str = field(default_factory=lambda: _env("PROBEKLAUSUR_KORREKTUR_EFFORT", "medium"))
+    practice_grade_max_tokens: int = field(default_factory=lambda: int(_env("PROBEKLAUSUR_KORREKTUR_MAX_TOKENS", "8000")))
 
     # Concept Map pro Modul (aus den Glossareinträgen).
     conceptmap_effort: str = field(default_factory=lambda: _env("CONCEPTMAP_EFFORT", "medium"))
@@ -114,6 +118,10 @@ class Settings:
     @property
     def practice_exam_dir(self) -> Path:
         return self.data_dir / "probeklausuren"
+
+    @property
+    def practice_photo_dir(self) -> Path:
+        return self.data_dir / "probeklausur-versuche"
 
 
 settings = Settings()

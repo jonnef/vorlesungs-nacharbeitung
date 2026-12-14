@@ -390,12 +390,37 @@ Fallbearbeitungen, Essays, Multiple Choice, Programmieraufgaben …).
   wiederholt sie nicht.
 - Es geht auch ohne alte Klausur (dann im Format, das der Dozent angekündigt hat) oder nur mit alten
   Klausuren ohne Notizen.
-- **Klausur starten** zeigt einen Countdown über die Bearbeitungszeit und klappt alle Lösungen zu; die
-  Zeit läuft beim Neuladen weiter.
+- Probeklausuren lassen sich direkt in der App bearbeiten und korrigieren (siehe unten).
 - Fertig nach meist einigen Minuten (Batch-API); mit Mitteilungen aufs Handy kommt „Probeklausur 3
   fertig“. Der Watcher legt sie als `Studium/<Modul>/Probeklausuren/Erstellt/Probeklausur 3.md` ab.
 - Kosten: etwa 0,10–0,50 $ pro Probeklausur, je nach Zahl der Vorlesungen. Wie immer werden die
   Höchstkosten vorab gezählt und gegen das Monatsbudget geprüft.
+
+**Bearbeiten und korrigieren lassen**
+
+Unter jeder Aufgabe (neu erstellte wie eingelesene alte Klausuren) steht ein Feld **„Deine Lösung“**:
+
+- **Tippen** (oder mit der Diktierfunktion der Tastatur sprechen) – Formeln gehen auch als Text, z. B.
+  „lambda = 3“. Rechenwege auf Papier: **„📷 Foto hinzufügen“**, mehrere Seiten pro Aufgabe möglich.
+  Alles wird beim Tippen gespeichert; ein angefangener Versuch ist beim nächsten Öffnen wieder da, auch
+  auf einem anderen Gerät.
+- **„Klausur starten“** startet den Countdown über die Bearbeitungszeit (ohne Angabe eine Stoppuhr) und
+  klappt alle Lösungen zu. Die Zeit läuft auf dem Pi, also auch nach dem Neuladen weiter.
+- **„Abgeben“** (Standard, wie in der echten Klausur): Claude korrigiert alle Aufgaben auf einmal (parallel,
+  meist unter einer Minute) nach dem Bewertungsschema der Musterlösung – **Punkte pro Aufgabe und
+  Teilaufgabe**, Folgefehler werden wie in einer echten Korrektur berücksichtigt, andere richtige Wege
+  zählen genauso. Dazu kurze Rückmeldung, wo der **erste Fehler** steckt, was fehlt und was Claude auf den
+  Fotos gelesen hat. Oben stehen Gesamtpunkte und Prozent.
+- **„Jetzt prüfen“** korrigiert eine einzelne Aufgabe sofort, zum Üben zwischendurch. Bleibt die Antwort
+  danach gleich, zählt diese Korrektur beim Abgeben mit; wird sie geändert, wird sie neu korrigiert.
+- **Nachhaken oder widersprechen** unter jeder Korrektur („Mein Weg über die Spur ist doch auch richtig?“).
+  Hat man recht, passt Claude die Punkte an.
+- Alle Versuche bleiben gespeichert („Deine Versuche“, in der Liste „zuletzt 38/60 Punkte“). Aufgaben mit
+  weniger als 60 % der Punkte gelten als **Schwachstellen**: Beim Erstellen einer neuen Probeklausur übt
+  sie diese Fähigkeiten gezielt mit neuen Aufgaben (abwählbar).
+- Kosten: Korrektur sofort, nicht über die Batch-API, mit `PROBEKLAUSUR_KORREKTUR_MODEL` (Standard
+  Sonnet 5.5) – grob 0,01–0,03 $ pro Aufgabe, mit Fotos etwas mehr. Vor dem Abgeben wird geprüft, ob die
+  Höchstkosten ins Monatsbudget passen; die Kosten stehen unter „Kosten“.
 
 ## Als App aufs Handy (Home-Bildschirm)
 
@@ -500,6 +525,9 @@ Höchstkosten eines Auftrags.
 | `PROBEKLAUSUR_EFFORT` | `high` | Denkaufwand beim Einlesen und Erstellen von Probeklausuren |
 | `PROBEKLAUSUR_EINLESEN_MAX_TOKENS` | `32000` | Deckel fürs Einlesen einer alten Klausur (inkl. Musterlösungen) |
 | `PROBEKLAUSUR_NEU_MAX_TOKENS` | `48000` | Deckel für eine neue Probeklausur |
+| `PROBEKLAUSUR_KORREKTUR_MODEL` | `claude-sonnet-5-5` | Modell für die Korrektur deiner Lösungen (z. B. `claude-opus-5` für strengere Prüfung) |
+| `PROBEKLAUSUR_KORREKTUR_EFFORT` | `medium` | Denkaufwand bei der Korrektur |
+| `PROBEKLAUSUR_KORREKTUR_MAX_TOKENS` | `8000` | Deckel pro korrigierter Aufgabe bzw. Nachfrage |
 | `PUSH_REMINDER_TIME` | `18:00` | Uhrzeit der täglichen Erinnerung an fällige Karten (leer = keine) |
 | `PUSH_CONTACT` | `mailto:vorlesungen@example.org` | Absender-Kontakt für den Push-Dienst; bei Problemen auf dem iPhone die eigene Adresse eintragen |
 | `API_TOKEN` | – | gemeinsamer Schlüssel für den Mac-Watcher |

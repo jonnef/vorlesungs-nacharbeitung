@@ -22,12 +22,18 @@
     (Bearbeitungszeit, Punkte, Aufgabentypen, Formulierungen){% else %}, das der Dozent angekündigt hat{% endif %}
     {%- if lecture_count %} – mit Inhalten aus {{ lecture_count }} Vorlesung{{ "" if lecture_count == 1 else "en" }}{% endif %}:
     teils abgewandelte Aufgaben, teils neu erfundene Fragen, jeweils mit Musterlösung und Punkteverteilung.
-    Jede neue Probeklausur vermeidet die Aufgaben der früheren.</p>
+    Jede neue Probeklausur vermeidet die Aufgaben der früheren. Deine Lösungen kannst du direkt unter den Aufgaben
+    eintippen oder als Foto anhängen und von Claude korrigieren lassen.</p>
   {% if not demo %}
   <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren/neu">
     <label for="wuensche" class="muted">Wünsche (optional)</label>
     <textarea id="wuensche" name="wuensche" maxlength="2000"
       placeholder="z. B. nur Kapitel 3–5 · mehr Verständnisfragen, weniger Rechnen · kürzer, 45 Minuten · schwerer als die Altklausur"></textarea>
+    {% if weak_spot_count %}
+    <label style="display:block;margin-top:6px"><input type="checkbox" name="schwachstellen" value="1" checked>
+      Meine Schwachstellen gezielt üben <span class="muted">({{ weak_spot_count }} Aufgabe{{ "" if weak_spot_count == 1 else "n" }}
+      mit wenig Punkten in deinen Versuchen)</span></label>
+    {% endif %}
     <button style="margin-top:8px">Neue Probeklausur erstellen</button>
   </form>
   <p class="muted" style="margin-bottom:0">Kostet je nach Umfang etwa 0,10–0,50 $; die Höchstkosten stehen danach dabei.
@@ -47,7 +53,8 @@
       <span class="grow"><a href="{{ request.state.base }}/probeklausuren/{{ p.id }}"><strong>{{ p.title }}</strong></a>
         <span class="muted">· {{ p.created_at[8:10] }}.{{ p.created_at[5:7] }}.
         {%- if p.markdown %} · {{ (p.markdown|task_count) }} Aufgaben{% endif %}
-        {%- if p.wish %} · „{{ p.wish|truncate(60) }}“{% endif %}</span></span>
+        {%- if p.wish %} · „{{ p.wish|truncate(60) }}“{% endif %}
+        {%- if p.last_attempt %} · zuletzt {{ p.last_attempt.points|pts }}/{{ p.last_attempt.max_points|pts }} Punkte ({{ p.last_attempt.percent }} %){% endif %}</span></span>
       {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>{% endif %}
       {% if p.latest and p.latest.error and p.latest.status != "done" %}<div class="err" style="flex-basis:100%;font-size:14px">{{ p.latest.error }}</div>{% endif %}
     </li>
@@ -65,7 +72,8 @@
       <span class="grow"><a href="{{ request.state.base }}/probeklausuren/{{ p.id }}"><strong>{{ p.title }}</strong></a>
         <span class="muted">· {{ p.filename }} · {{ p.page_count }} Seite{{ "" if p.page_count == 1 else "n" }}
         {%- if p.data %} · {{ p.data.aufgaben|length }} Aufgaben{% if p.data.gesamtpunkte %} · {{ p.data.gesamtpunkte|round|int }} Punkte{% endif %}
-        {%- if p.data.bearbeitungszeit_min %} · {{ p.data.bearbeitungszeit_min }} min{% endif %}{% endif %}</span></span>
+        {%- if p.data.bearbeitungszeit_min %} · {{ p.data.bearbeitungszeit_min }} min{% endif %}{% endif %}
+        {%- if p.last_attempt %} · zuletzt {{ p.last_attempt.points|pts }}/{{ p.last_attempt.max_points|pts }} Punkte ({{ p.last_attempt.percent }} %){% endif %}</span></span>
       {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>
         {% if not demo and p.latest.status in ("estimated", "blocked") %}
         <form class="inline" method="post" action="{{ request.state.base }}/jobs/{{ p.latest.id }}/submit">

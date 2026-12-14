@@ -1,0 +1,27 @@
+{# Antwortfeld unter einer Aufgabe der Probeklausur. Erwartet task, answer (oder None), attempt (oder None), result_html. #}
+{% set editable = (not attempt or attempt.editable) and not demo %}
+{% set text = answer.text if answer else "" %}
+{% set photos = answer.photos if answer else [] %}
+<div class="pe-answer" data-task="{{ task.index }}">
+  <div class="pe-answer-head"><strong>Deine Lösung</strong>
+    <span class="muted">· {{ task.points|pts if task.points else "ohne Punktangabe, bewertet mit 10" }}{{ " Punkte" if task.points }}</span>
+    <span class="muted pe-saved" data-saved></span></div>
+  {% if editable %}
+  <textarea data-text rows="4" placeholder="Tippen oder diktieren – Formeln gehen auch als Text, z. B. „lambda = 3“. Rechenwege auf Papier: Foto hinzufügen.">{{ text }}</textarea>
+  {% elif text %}<div class="pe-given">{{ text }}</div>
+  {% elif not photos %}<p class="muted" style="margin:4px 0">Keine Antwort.</p>{% endif %}
+  <div class="pe-photos" data-photos>
+    {% for n in photos %}{% set url = request.state.base ~ "/versuche/" ~ attempt.id ~ "/fotos/" ~ n %}
+    <figure data-name="{{ n }}"><a href="{{ url }}" target="_blank"><img src="{{ url }}" alt="Foto {{ loop.index }} deiner Lösung"></a>
+      {% if editable %}<button type="button" class="pe-remove" data-remove aria-label="Foto entfernen">×</button>{% endif %}</figure>
+    {% endfor %}
+  </div>
+  {% if editable %}
+  <div class="pe-actions">
+    <label class="photo-btn">📷 Foto hinzufügen<input type="file" accept="image/*" multiple hidden data-photo></label>
+    <button type="button" class="secondary" data-check>Jetzt prüfen</button>
+    <span class="muted" data-status></span>
+  </div>
+  {% endif %}
+  <div data-result{% if answer and answer.result and not answer.checked %} class="stale"{% endif %}>{{ result_html|safe }}</div>
+</div>

@@ -1,10 +1,14 @@
 """Kernlogik: Module, Skripte, Vorlesungen und Claude-Jobs mit Budgetkontrolle."""
 
+import base64
 import hashlib
 import json
 import logging
 import shutil
+import re
 import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -55,6 +59,7 @@ class Service:
         self.db = db
         self._client = client
         self._submit_lock = threading.Lock()
+        self._photo_lock = threading.Lock()
         self.on_notes_done: list = []  # Rückrufe nach fertigen Notizen (z. B. Mitteilung aufs Handy)
         self.on_practice_exam_done: list = []  # Rückrufe nach eingelesener bzw. neu erstellter Probeklausur
 
@@ -1364,7 +1369,7 @@ class Service:
             out.append({**r, "data": json.loads(data), "job_id": job["id"] if job else None})
         return out
 
-    def create_new_practice_exam(self, module_id: int, wish: str = "") -> int:
+    def create_new_practice_exam(self, module_id: int, wish: str = "", weak_spots: bool = True) -> int:
         """Neue Probeklausur auf Abruf: legt sie an und startet den Auftrag. Rückgabe: ID der Probeklausur."""
         with self.db.connect() as conn:
             module = conn.execute("SELECT name FROM modules WHERE id = ?", (module_id,)).fetchone()
@@ -1391,7 +1396,7 @@ class Service:
             templates=[t["data"] for t in templates],
             lectures=[{"title": l["title"], "notes": l["notes_md"],
                        "hints": hints.for_exam_prompt(by_lecture.get(l["id"], []))} for l in lectures],
-            previous=previous, wish=wish)
+            previous=previous, wish=wish, weak_spots=self.weak_spots(module_id) if weak_spots else None)
         with self.db.connect() as conn:
             pe_id = conn.execute(
                 "INSERT INTO practice_exams (module_id, origin, title, wish, created_at)"
@@ -1459,6 +1464,11 @@ class Service:
     def delete_practice_exam(self, pe_id: int) -> None:
         row = self._practice_row(pe_id)
         with self.db.connect() as conn:
+            attempt_ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM practice_attempts WHERE practice_exam_id = ?", (pe_id,))]
+        for attempt_id in attempt_ids:
+            shutil.rmtree(self.settings.practice_photo_dir / str(attempt_id), ignore_errors=True)
+        with self.db.connect() as conn:
             conn.execute("DELETE FROM practice_exams WHERE id = ?", (pe_id,))
             # Noch nicht abgeschickte Aufträge braucht es nicht mehr.
             conn.execute("UPDATE jobs SET status = 'failed', error = 'Probeklausur gelöscht.'"
@@ -1466,6 +1476,302 @@ class Service:
                              " AND json_extract(source_ids, '$.probeklausur') = ?", (pe_id,))
         if row["origin"] == "original":
             self.practice_exam_path(row).unlink(missing_ok=True)
+
+    # ---------- Probeklausuren bearbeiten und korrigieren ----------
+
+    MAX_PHOTOS_PER_TASK = 8
+    MAX_ANSWER_CHARS = 20000
+    GRADE_WORKERS = 4  # so viele Aufgaben werden beim Abgeben gleichzeitig korrigiert
+    PHOTO_NAME_RE = re.compile(r"^\d+-[0-9a-f]{12}\.jpg$")
+
+    def practice_tasks(self, pe_id: int) -> list[dict]:
+        return practice_exams.split_tasks(self.practice_exam(pe_id)["markdown"] or "")
+
+    def _attempt_row(self, attempt_id: int) -> dict:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM practice_attempts WHERE id = ?", (attempt_id,)).fetchone()
+        if not row:
+            raise ValueError("Versuch nicht gefunden.")
+        return dict(row)
+
+    def open_attempt(self, pe_id: int) -> dict | None:
+        """Der noch nicht abgegebene Versuch einer Probeklausur (es gibt höchstens einen)."""
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT id FROM practice_attempts WHERE practice_exam_id = ? AND status != 'abgegeben'"
+                               " ORDER BY id DESC LIMIT 1", (pe_id,)).fetchone()
+        return self.attempt(row["id"]) if row else None
+
+    def start_attempt(self, pe_id: int, timer_min: int | None = None) -> dict:
+        """Offenen Versuch holen bzw. anlegen; mit timer_min startet der Countdown (0 = Stoppuhr)."""
+        if not self.practice_exam(pe_id)["markdown"]:
+            raise ValueError("Die Probeklausur ist noch nicht fertig.")
+        att = self.open_attempt(pe_id)
+        with self.db.connect() as conn:
+            if not att:
+                attempt_id = conn.execute("INSERT INTO practice_attempts (practice_exam_id, status, created_at)"
+                                          " VALUES (?, 'offen', ?)", (pe_id, now())).lastrowid
+            else:
+                attempt_id = att["id"]
+            if timer_min is not None:
+                conn.execute("UPDATE practice_attempts SET timer_start = ?, timer_min = ? WHERE id = ?"
+                             " AND timer_start IS NULL AND status = 'offen'", (now(), max(0, timer_min), attempt_id))
+        return self.attempt(attempt_id)
+
+    @staticmethod
+    def _fingerprint(text: str, photos: list[str]) -> str:
+        return hashlib.sha256(json.dumps([text.strip(), photos]).encode()).hexdigest()[:16]
+
+    def attempt(self, attempt_id: int) -> dict:
+        """Versuch mit Antworten je Aufgabe (text, photos, result, checked) und Punktestand."""
+        att = self._attempt_row(attempt_id)
+        tasks = self.practice_tasks(att["practice_exam_id"])
+        with self.db.connect() as conn:
+            rows = {r["task_index"]: dict(r) for r in conn.execute(
+                "SELECT * FROM practice_answers WHERE attempt_id = ?", (attempt_id,))}
+        answers = {}
+        for t in tasks:
+            r = rows.get(t["index"]) or {"text": "", "photos_json": "[]", "result_json": None, "result_for": None}
+            photos = json.loads(r["photos_json"])
+            result = json.loads(r["result_json"]) if r["result_json"] else None
+            answers[t["index"]] = {"text": r["text"], "photos": photos, "result": result,
+                                   "checked": bool(result) and r["result_for"] == self._fingerprint(r["text"], photos)}
+        graded = [a["result"] for a in answers.values() if a["result"]]
+        total = sum(practice_exams.max_points(t) for t in tasks)
+        points = sum(g["punkte"] for g in graded)
+        return {**att, "answers": answers, "tasks": tasks, "points": points, "max_points": total,
+                "percent": round(100 * points / total) if total else 0, "graded": len(graded),
+                "editable": att["status"] in ("offen", "fehler")}
+
+    def attempts_of(self, pe_id: int) -> list[dict]:
+        with self.db.connect() as conn:
+            ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM practice_attempts WHERE practice_exam_id = ? ORDER BY id", (pe_id,))]
+        return [self.attempt(i) for i in ids]
+
+    def _editable_attempt(self, attempt_id: int, task_index: int) -> dict:
+        att = self._attempt_row(attempt_id)
+        if att["status"] == "korrektur":
+            raise ValueError("Der Versuch wird gerade korrigiert.")
+        if att["status"] == "abgegeben":
+            raise ValueError("Dieser Versuch ist schon abgegeben – für einen neuen auf „Neuer Versuch“ tippen.")
+        tasks = self.practice_tasks(att["practice_exam_id"])
+        if not 0 <= task_index < len(tasks):
+            raise ValueError("Aufgabe nicht gefunden.")
+        return {**att, "task": tasks[task_index]}
+
+    def save_answer(self, attempt_id: int, task_index: int, text: str) -> None:
+        self._editable_attempt(attempt_id, task_index)
+        if len(text) > self.MAX_ANSWER_CHARS:
+            raise ValueError(f"Die Antwort ist zu lang (höchstens {self.MAX_ANSWER_CHARS} Zeichen).")
+        with self.db.connect() as conn:
+            conn.execute("INSERT INTO practice_answers (attempt_id, task_index, text, updated_at) VALUES (?, ?, ?, ?)"
+                         " ON CONFLICT (attempt_id, task_index) DO UPDATE SET text = excluded.text,"
+                         " updated_at = excluded.updated_at", (attempt_id, task_index, text, now()))
+
+    def photo_path(self, attempt_id: int, name: str) -> Path:
+        if not self.PHOTO_NAME_RE.match(name):
+            raise ValueError("Unbekanntes Foto.")
+        return self.settings.practice_photo_dir / str(attempt_id) / name
+
+    def _photos(self, attempt_id: int, task_index: int) -> list[str]:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT photos_json FROM practice_answers WHERE attempt_id = ? AND task_index = ?",
+                               (attempt_id, task_index)).fetchone()
+        return json.loads(row["photos_json"]) if row else []
+
+    def _set_photos(self, attempt_id: int, task_index: int, photos: list[str]) -> None:
+        with self.db.connect() as conn:
+            conn.execute("INSERT INTO practice_answers (attempt_id, task_index, photos_json, updated_at)"
+                         " VALUES (?, ?, ?, ?) ON CONFLICT (attempt_id, task_index) DO UPDATE SET"
+                         " photos_json = excluded.photos_json, updated_at = excluded.updated_at",
+                         (attempt_id, task_index, json.dumps(photos), now()))
+
+    def add_answer_photo(self, attempt_id: int, task_index: int, image: str) -> str:
+        """Foto eines handschriftlichen Lösungsblatts (Data-URL) speichern. Rückgabe: Dateiname."""
+        self._editable_attempt(attempt_id, task_index)
+        image_b64, _tokens = answercheck.prepare_image(image)
+        with self._photo_lock:
+            photos = self._photos(attempt_id, task_index)
+            if len(photos) >= self.MAX_PHOTOS_PER_TASK:
+                raise ValueError(f"Höchstens {self.MAX_PHOTOS_PER_TASK} Fotos pro Aufgabe.")
+            name = f"{task_index}-{uuid.uuid4().hex[:12]}.jpg"
+            path = self.photo_path(attempt_id, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(base64.b64decode(image_b64))
+            self._set_photos(attempt_id, task_index, photos + [name])
+        return name
+
+    def remove_answer_photo(self, attempt_id: int, task_index: int, name: str) -> None:
+        self._editable_attempt(attempt_id, task_index)
+        with self._photo_lock:
+            photos = self._photos(attempt_id, task_index)
+            if name in photos:
+                self._set_photos(attempt_id, task_index, [p for p in photos if p != name])
+                self.photo_path(attempt_id, name).unlink(missing_ok=True)
+
+    def _instant_call(self, params: dict, note: str, image_tokens: int = 0, check_budget: bool = True) -> str:
+        """Sofort-Aufruf ohne Batch-API: Budget prüfen, Kosten verbuchen, Text der Antwort zurückgeben."""
+        if check_budget:
+            worst = pricing.worst_case_usd(params["model"], answercheck.estimate_tokens(params, image_tokens),
+                                           params["max_tokens"], batch=False)
+            left = self.budget_left_usd()
+            if worst > left:
+                raise BudgetError(f"Monatsbudget reicht nicht für die Korrektur ({left:.2f} USD verfügbar).")
+        msg = self.client.with_options(timeout=180).messages.create(**params)
+        u = msg.usage
+        cost = pricing.cost_usd(msg.model if msg.model in pricing.PRICES else params["model"], u.input_tokens,
+                                u.output_tokens, u.cache_creation_input_tokens or 0, u.cache_read_input_tokens or 0,
+                                batch=False)
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO usage_log (job_id, model, input_tokens, output_tokens, cache_creation_tokens,"
+                " cache_read_tokens, cost_usd, created_at, note) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (msg.model, u.input_tokens, u.output_tokens, u.cache_creation_input_tokens or 0,
+                 u.cache_read_input_tokens or 0, cost, now(), note))
+        if msg.stop_reason == "refusal":
+            raise ValueError("Claude hat die Korrektur abgelehnt.")
+        if msg.stop_reason == "max_tokens":
+            raise ValueError("Die Korrektur wurde abgeschnitten (PROBEKLAUSUR_KORREKTUR_MAX_TOKENS erhöhen).")
+        return "".join(b.text for b in msg.content if b.type == "text").strip()
+
+    def _grade_params(self, attempt_id: int, task: dict, text: str, photos: list[str]) -> tuple[dict, int]:
+        images = [base64.standard_b64encode(self.photo_path(attempt_id, n).read_bytes()).decode("ascii")
+                  for n in photos if self.photo_path(attempt_id, n).exists()]
+        s = self.settings
+        params = practice_exams.grade_request(
+            model=s.practice_grade_model, effort=s.practice_grade_effort, max_tokens=s.practice_grade_max_tokens,
+            task=task, answer=text, images_b64=images)
+        return params, 1600 * len(images)  # Bild-Tokens grob (Fotos sind auf 1568 px verkleinert)
+
+    def _grade_and_store(self, attempt_id: int, task: dict, check_budget: bool = True) -> dict:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT text, photos_json FROM practice_answers WHERE attempt_id = ? AND task_index = ?",
+                               (attempt_id, task["index"])).fetchone()
+        text, photos = (row["text"], json.loads(row["photos_json"])) if row else ("", [])
+        if not text.strip() and not photos:
+            result = practice_exams.empty_grade(task)
+        else:
+            params, image_tokens = self._grade_params(attempt_id, task, text, photos)
+            raw = self._instant_call(params, f"Probeklausur korrigiert (Versuch {attempt_id}, {task['heading'][:40]})",
+                                     image_tokens, check_budget)
+            try:
+                result = practice_exams.parse_grade(raw, task)
+            except (json.JSONDecodeError, ValueError, TypeError) as e:
+                raise ValueError(f"Korrektur von Claude nicht lesbar: {e}") from e
+        result["aufgabe"] = task["heading"]
+        with self.db.connect() as conn:
+            conn.execute("INSERT INTO practice_answers (attempt_id, task_index, result_json, result_for, updated_at)"
+                         " VALUES (?, ?, ?, ?, ?) ON CONFLICT (attempt_id, task_index) DO UPDATE SET"
+                         " result_json = excluded.result_json, result_for = excluded.result_for",
+                         (attempt_id, task["index"], json.dumps(result, ensure_ascii=False),
+                          self._fingerprint(text, photos), now()))
+        return result
+
+    def check_task(self, attempt_id: int, task_index: int) -> dict:
+        """„Jetzt prüfen“: eine Aufgabe sofort korrigieren (zählt beim Abgeben mit, solange die Antwort gleich bleibt)."""
+        att = self._editable_attempt(attempt_id, task_index)
+        return self._grade_and_store(attempt_id, att["task"])
+
+    def submit_attempt(self, attempt_id: int) -> list[dict]:
+        """Abgeben: markiert den Versuch und gibt die noch zu korrigierenden Aufgaben zurück.
+
+        Die Korrektur selbst (grade_attempt) läuft danach im Hintergrund. Vorab wird geprüft, ob die
+        Höchstkosten aller nötigen Korrekturen ins Monatsbudget passen.
+        """
+        att = self.attempt(attempt_id)
+        if not att["editable"]:
+            raise ValueError("Dieser Versuch ist schon abgegeben." if att["status"] == "abgegeben"
+                             else "Der Versuch wird gerade korrigiert.")
+        todo = [t for t in att["tasks"] if not att["answers"][t["index"]]["checked"]]
+        worst = 0.0
+        for t in todo:
+            a = att["answers"][t["index"]]
+            if a["text"].strip() or a["photos"]:
+                params, image_tokens = self._grade_params(attempt_id, t, a["text"], a["photos"])
+                worst += pricing.worst_case_usd(params["model"], answercheck.estimate_tokens(params, image_tokens),
+                                                params["max_tokens"], batch=False)
+        left = self.budget_left_usd()
+        if worst > left:
+            raise BudgetError(f"Monatsbudget reicht nicht für die Korrektur (bis {worst:.2f} USD, "
+                              f"verfügbar {left:.2f} USD).")
+        with self.db.connect() as conn:
+            conn.execute("UPDATE practice_attempts SET status = 'korrektur', error = NULL WHERE id = ?", (attempt_id,))
+        return todo
+
+    def grade_attempt(self, attempt_id: int, todo: list[dict]) -> None:
+        """Korrigiert die übrigen Aufgaben parallel; danach ist der Versuch abgegeben (oder „fehler“)."""
+        errors = []
+
+        def grade(task):
+            try:
+                self._grade_and_store(attempt_id, task, check_budget=False)
+            except (ValueError, anthropic.APIError, OSError) as e:
+                errors.append(f"{task['heading']}: {api_error_text(e) if isinstance(e, anthropic.APIError) else e}")
+
+        with ThreadPoolExecutor(max_workers=self.GRADE_WORKERS) as pool:
+            list(pool.map(grade, todo))
+        with self.db.connect() as conn:
+            if errors:
+                conn.execute("UPDATE practice_attempts SET status = 'fehler', error = ? WHERE id = ?",
+                             ("Korrektur unvollständig – „Abgeben“ versucht die fehlenden Aufgaben erneut. "
+                              + " · ".join(errors[:3]), attempt_id))
+            else:
+                conn.execute("UPDATE practice_attempts SET status = 'abgegeben', submitted_at = ?, error = NULL"
+                             " WHERE id = ?", (now(), attempt_id))
+        log.info("Versuch %s korrigiert (%d Aufgaben, %d Fehler)", attempt_id, len(todo), len(errors))
+
+    def discuss_task(self, attempt_id: int, task_index: int, history: list) -> dict:
+        """Über die Korrektur einer Aufgabe sprechen; passt die Punkte an, wenn Claude zustimmt."""
+        att = self.attempt(attempt_id)
+        if not 0 <= task_index < len(att["tasks"]):
+            raise ValueError("Aufgabe nicht gefunden.")
+        task, answer = att["tasks"][task_index], att["answers"][task_index]
+        if not answer["result"]:
+            raise ValueError("Diese Aufgabe ist noch nicht korrigiert.")
+        msgs = answercheck.clean_history(history)
+        s = self.settings
+        params = practice_exams.discuss_request(
+            model=s.practice_grade_model, effort=s.practice_grade_effort, max_tokens=s.practice_grade_max_tokens,
+            task=task, answer=answer["text"], grade=answer["result"], history=msgs)
+        raw = self._instant_call(params, f"Korrektur besprochen (Versuch {attempt_id})")
+        try:
+            data = json.loads(raw)
+            punkte = min(max(float(data["punkte"]), 0.0), answer["result"]["max_punkte"])
+            bewertung = data["bewertung"] if data["bewertung"] in practice_exams.GRADES else answer["result"]["bewertung"]
+            reply = str(data["antwort"]).strip()
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+            raise ValueError(f"Antwort von Claude nicht lesbar: {e}") from e
+        result = answer["result"]
+        changed = punkte != result["punkte"] or bewertung != result["bewertung"]
+        if changed:
+            result = {**result, "punkte": punkte, "bewertung": bewertung, "angepasst": True}
+            with self.db.connect() as conn:
+                conn.execute("UPDATE practice_answers SET result_json = ? WHERE attempt_id = ? AND task_index = ?",
+                             (json.dumps(result, ensure_ascii=False), attempt_id, task_index))
+        return {"antwort": reply, "punkte": punkte, "max_punkte": result["max_punkte"], "bewertung": bewertung,
+                "geaendert": changed}
+
+    def delete_attempt(self, attempt_id: int) -> int:
+        att = self._attempt_row(attempt_id)
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM practice_attempts WHERE id = ?", (attempt_id,))
+        shutil.rmtree(self.settings.practice_photo_dir / str(attempt_id), ignore_errors=True)
+        return att["practice_exam_id"]
+
+    def weak_spots(self, module_id: int, limit: int = 15) -> list[str]:
+        """Aufgaben aus abgegebenen Versuchen mit weniger als 60 % der Punkte (neueste zuerst)."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT a.result_json FROM practice_answers a JOIN practice_attempts t ON t.id = a.attempt_id"
+                " JOIN practice_exams p ON p.id = t.practice_exam_id"
+                " WHERE p.module_id = ? AND t.status = 'abgegeben' AND a.result_json IS NOT NULL"
+                " ORDER BY t.submitted_at DESC, a.task_index", (module_id,)).fetchall()
+        spots = []
+        for r in rows:
+            g = json.loads(r["result_json"])
+            if g["bewertung"] != "leer" and g["max_punkte"] and g["punkte"] / g["max_punkte"] < 0.6:
+                spots.append(practice_exams.weak_spot_text(g.get("aufgabe", "Aufgabe"), g))
+        return spots[:limit]
 
     def submit_job(self, job_id: int) -> None:
         # Budgetprüfung und Abschicken nicht parallel, sonst könnten zwei Jobs dasselbe Restbudget nutzen.

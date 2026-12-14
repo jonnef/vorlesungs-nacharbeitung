@@ -12,6 +12,7 @@ Klausurvorbereitung: Vorlesungen V1, V2, …, Vorlagen K1, K2, …
 """
 
 import base64
+import json
 import re
 from html import escape
 
@@ -99,6 +100,8 @@ Bearbeitungszeit, Punkten, Aufgaben, Lösungen und einer Beschreibung ihres Stil
 - <vorlesung>: die Lernnotizen der Vorlesungen (Kürzel V1, V2, …) samt den Aussagen des Dozenten \
 zur Klausur,
 - <bisherige_probeklausuren>: Aufgaben früher erstellter Probeklausuren – wiederhole sie nicht,
+- <schwachstellen>: Aufgaben, bei denen die/der Studierende in früheren Versuchen Punkte verloren hat, \
+mit dem Fehler – nimm diese Fähigkeiten gezielt wieder auf (mit neuen Aufgaben, nicht denselben),
 - <wuensche>: Wünsche der Studierenden (Themen, Umfang, Schwierigkeit …); sie haben Vorrang.
 
 So gehst du vor:
@@ -282,7 +285,8 @@ def task_headings(markdown: str) -> list[str]:
 
 
 def build_new_request(*, model: str, effort: str, max_tokens: int, module: str, templates: list[dict],
-                      lectures: list[dict], previous: list[dict], wish: str) -> dict:
+                      lectures: list[dict], previous: list[dict], wish: str,
+                      weak_spots: list[str] | None = None) -> dict:
     """`templates`: eingelesene Vorlagen (clean()-Struktur); `lectures`: wie exam.build_request
     (title, notes, segments, hints); `previous`: frühere Probeklausuren (title, markdown)."""
     parts = [f'<modul name="{escape(module)}">']
@@ -303,6 +307,9 @@ def build_new_request(*, model: str, effort: str, max_tokens: int, module: str, 
             parts.append(f"{p['title']}:\n" + "\n".join(f"- {h}" for h in task_headings(p["markdown"])))
         parts.append("</bisherige_probeklausuren>")
     parts.append("</modul>")
+    if weak_spots:
+        parts.append("\n<schwachstellen>\n" + escape("\n".join(f"- {w}" for w in weak_spots), quote=False)
+                     + "\n</schwachstellen>")
     if wish.strip():
         parts.append(f"\n<wuensche>\n{escape(wish.strip(), quote=False)}\n</wuensche>")
     parts.append("\nErstelle jetzt eine neue Probeklausur für dieses Modul.")
@@ -338,3 +345,225 @@ def new_warnings(markdown: str, lectures: list[dict]) -> list[str]:
     if not task_headings(markdown):
         warnings.insert(0, "Keine Aufgaben erkannt (Überschriften „## Aufgabe …“ fehlen).")
     return warnings
+
+
+# ---------- Bearbeiten und korrigieren ----------
+
+SLOT = "ANTWORTFELD-{}"
+SLOT_HTML_RE = re.compile(r"<p>ANTWORTFELD-(\d+)</p>")
+POINTS_RE = re.compile(r"\((\d+(?:[.,]\d+)?)\s*(?:Punkte|Pkt\.?|P\.)\)", re.IGNORECASE)
+SOLUTION_RE = re.compile(r"^>\s*\[!solution\]", re.IGNORECASE)
+H2_RE = re.compile(r"^##\s")
+DEFAULT_MAX_POINTS = 10  # wenn die Klausur keine Punkte nennt
+GRADES = ("richtig", "teilweise", "falsch", "leer", "unleserlich")
+
+
+def split_tasks(markdown: str) -> list[dict]:
+    """Aufgaben einer Probeklausur: Überschrift, Punkte, Aufgabentext und Lösung (Inhalt der Lösungskästen).
+
+    `slot_line`: Zeile, vor der das Antwortfeld steht (erster Lösungskasten bzw. Ende des Abschnitts).
+    """
+    lines = (markdown or "").splitlines()
+    tasks, i = [], 0
+    while i < len(lines):
+        if not (H2_RE.match(lines[i]) and lines[i][3:].lstrip().lower().startswith("aufgabe")):
+            i += 1
+            continue
+        heading = lines[i][3:].strip()
+        j = i + 1
+        while j < len(lines) and not H2_RE.match(lines[j]):
+            j += 1
+        text, solution, slot, k = [], [], None, i + 1
+        while k < j:
+            if SOLUTION_RE.match(lines[k]):
+                slot = k if slot is None else slot
+                k += 1
+                while k < j and lines[k].startswith(">"):
+                    solution.append(re.sub(r"^>\s?", "", lines[k]))
+                    k += 1
+                solution.append("")
+                continue
+            text.append(lines[k])
+            k += 1
+        while slot is None and j > i + 1 and not lines[j - 1].strip():
+            j -= 1  # Antwortfeld vor die Leerzeilen am Abschnittsende
+        m = POINTS_RE.search(heading)
+        tasks.append({"index": len(tasks), "heading": heading,
+                      "points": float(m.group(1).replace(",", ".")) if m else None,
+                      "text": "\n".join(text).strip(), "solution": "\n".join(solution).strip(),
+                      "slot_line": slot if slot is not None else j})
+        i = max(j, i + 1)
+    return tasks
+
+
+def with_answer_slots(markdown: str) -> str:
+    """Setzt vor jede Lösung (bzw. ans Aufgabenende) eine Platzhalterzeile fürs Antwortfeld."""
+    lines = markdown.splitlines()
+    for t in reversed(split_tasks(markdown)):
+        lines[t["slot_line"]:t["slot_line"]] = ["", SLOT.format(t["index"]), ""]
+    return "\n".join(lines)
+
+
+def max_points(task: dict) -> float:
+    return task["points"] if task["points"] else DEFAULT_MAX_POINTS
+
+
+GRADE_SYSTEM = """\
+Du korrigierst eine Klausuraufgabe wie eine faire, erfahrene Korrektorin. Du bekommst die Aufgabe, \
+die Musterlösung (oft mit Bewertungsschema), die erreichbaren Punkte und die Lösung der/des \
+Studierenden: getippt und/oder als Fotos handschriftlicher Seiten. Das Fach kann alles sein.
+
+Bewerte wie in einer echten Klausur:
+- Halte dich an das Bewertungsschema der Musterlösung; ohne Schema verteile die Punkte sinnvoll \
+auf die Teilaufgaben bzw. Schritte.
+- Andere korrekte Wege, Formulierungen und Begründungen zählen genauso.
+- Folgefehler: Wer mit einem falschen Zwischenergebnis richtig weiterrechnet bzw. folgerichtig \
+weiterargumentiert, bekommt die Punkte für die folgenden Schritte.
+- Ergebnis ohne nachvollziehbaren Weg gibt nur dann volle Punkte, wenn die Aufgabe keinen Weg verlangt.
+- Bei Text- und Fallaufgaben zählt der Inhalt (Argumente, Fachbegriffe, Struktur), nicht der Stil.
+- Halbe Punkte sind erlaubt. Nie mehr als die erreichbaren Punkte.
+
+Getippte Antworten sind oft schnell oder diktiert geschrieben: Tipp- und Erkennungsfehler und \
+ausgeschriebene Formeln („lambda gleich 3“) sind kein Abzug.
+
+Felder:
+- bewertung: "richtig" (volle oder fast volle Punkte), "teilweise", "falsch" (kaum Punkte), \
+"leer" (keine verwertbare Antwort) oder "unleserlich" (Foto nicht sicher lesbar – dann rate nicht, \
+sag in rueckmeldung, was fehlt, und gib 0 Punkte).
+- punkte: erreichte Punkte.
+- teilaufgaben: bei Teilaufgaben bzw. Bewertungsschritten je ein Eintrag (teil z. B. "a)", punkte, \
+max_punkte, kommentar in einem Satz); sonst leere Liste.
+- rueckmeldung: 2–5 Sätze mit „du“: was gut war und was gefehlt hat; kein Lob-Vorspann.
+- erster_fehler: wo der ERSTE Fehler steckt (welcher Schritt, was dort richtig wäre); leer, wenn alles stimmt.
+- fehlt: fehlende Punkte bzw. Schritte als kurze Stichpunkte.
+- gelesen: was du auf den Fotos gelesen hast bzw. die Antwort in 1–3 Sätzen zusammengefasst \
+(damit man später ohne die Fotos darüber sprechen kann).
+- musterloesung_hinweis: nur wenn die Musterlösung selbst fehlerhaft oder unvollständig ist, sonst leer.
+Deutsch; Formeln als LaTeX in $…$."""
+
+GRADE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "bewertung": {"type": "string", "enum": list(GRADES)},
+        "punkte": {"type": "number"},
+        "teilaufgaben": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"teil": {"type": "string"}, "punkte": {"type": "number"},
+                           "max_punkte": {"type": "number"}, "kommentar": {"type": "string"}},
+            "required": ["teil", "punkte", "max_punkte", "kommentar"], "additionalProperties": False}},
+        "rueckmeldung": {"type": "string"},
+        "erster_fehler": {"type": "string"},
+        "fehlt": {"type": "array", "items": {"type": "string"}},
+        "gelesen": {"type": "string"},
+        "musterloesung_hinweis": {"type": "string"},
+    },
+    "required": ["bewertung", "punkte", "teilaufgaben", "rueckmeldung", "erster_fehler", "fehlt", "gelesen",
+                 "musterloesung_hinweis"],
+    "additionalProperties": False,
+}
+
+DISCUSS_SYSTEM = """\
+Du hast eine Klausuraufgabe korrigiert und besprichst die Korrektur jetzt mit der/dem Studierenden. \
+Du kennst Aufgabe, Musterlösung, erreichbare Punkte, die Lösung der/des Studierenden (getippt \
+und/oder was du auf den Fotos gelesen hast) und deine bisherige Korrektur.
+
+Geh direkt auf die Frage bzw. den Einwand ein. Hat die/der Studierende recht (z. B. ein anderer \
+Weg ist auch richtig, ein Schritt stand doch da, ein Folgefehler wurde nicht berücksichtigt), sag \
+das klar und passe die Punkte an; sonst erkläre sachlich, warum es bei der Bewertung bleibt. \
+Erklärungen zum Stoff („wie hätte ich das rechnen müssen?“) sind willkommen.
+
+Felder: antwort (1–6 Sätze mit „du“, Markdown erlaubt), punkte (Punkte nach der Besprechung), \
+bewertung ("richtig", "teilweise", "falsch", "leer" oder "unleserlich"). Deutsch; Formeln als LaTeX in $…$."""
+
+DISCUSS_SCHEMA = {
+    "type": "object",
+    "properties": {"antwort": {"type": "string"}, "punkte": {"type": "number"},
+                   "bewertung": {"type": "string", "enum": list(GRADES)}},
+    "required": ["antwort", "punkte", "bewertung"],
+    "additionalProperties": False,
+}
+
+
+def _task_block(task: dict) -> str:
+    pts = max_points(task)
+    note = "" if task["points"] else " (die Klausur nennt keine Punkte – bewerte auf dieser Skala)"
+    return (f"<aufgabe titel=\"{escape(task['heading'])}\">\n{escape(task['text'], quote=False)}\n</aufgabe>\n"
+            f"<musterloesung>\n{escape(task['solution'] or '(keine Musterlösung vorhanden)', quote=False)}\n"
+            f"</musterloesung>\n<erreichbare_punkte>{_num(pts)}{note}</erreichbare_punkte>\n")
+
+
+def grade_request(*, model: str, effort: str, max_tokens: int, task: dict, answer: str,
+                  images_b64: list[str]) -> dict:
+    content: list[dict] = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b}}
+                           for b in images_b64]
+    text = _task_block(task)
+    if answer.strip():
+        text += f"<antwort_getippt>\n{escape(answer.strip(), quote=False)}\n</antwort_getippt>\n"
+    if images_b64:
+        text += f"<fotos>{len(images_b64)} Foto(s) der handschriftlichen Lösung, oben in Reihenfolge der Seiten</fotos>\n"
+    content.append({"type": "text", "text": text + "\nKorrigiere die Lösung."})
+    return {
+        "model": model, "max_tokens": max_tokens, "thinking": {"type": "adaptive"},
+        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": GRADE_SCHEMA}},
+        "system": GRADE_SYSTEM, "messages": [{"role": "user", "content": content}],
+    }
+
+
+def parse_grade(text: str, task: dict) -> dict:
+    data = json.loads(text)
+    if data.get("bewertung") not in GRADES:
+        raise ValueError(f"Unbekannte Bewertung {data.get('bewertung')!r}")
+    top = max_points(task)
+    return {
+        "bewertung": data["bewertung"],
+        "punkte": min(max(float(data.get("punkte") or 0), 0.0), top),
+        "max_punkte": top,
+        "teilaufgaben": [t for t in data.get("teilaufgaben") or [] if isinstance(t, dict)],
+        "rueckmeldung": (data.get("rueckmeldung") or "").strip(),
+        "erster_fehler": (data.get("erster_fehler") or "").strip(),
+        "fehlt": [f.strip() for f in data.get("fehlt") or [] if f and f.strip()],
+        "gelesen": (data.get("gelesen") or "").strip(),
+        "musterloesung_hinweis": (data.get("musterloesung_hinweis") or "").strip(),
+    }
+
+
+def empty_grade(task: dict) -> dict:
+    return {"bewertung": "leer", "punkte": 0.0, "max_punkte": max_points(task), "teilaufgaben": [],
+            "rueckmeldung": "Keine Antwort abgegeben.", "erster_fehler": "", "fehlt": [], "gelesen": "",
+            "musterloesung_hinweis": ""}
+
+
+def discuss_request(*, model: str, effort: str, max_tokens: int, task: dict, answer: str, grade: dict,
+                    history: list[dict]) -> dict:
+    """`history`: bereinigter Verlauf (answercheck.clean_history), beginnt mit einer Frage der/des Studierenden."""
+    context = _task_block(task)
+    if answer.strip():
+        context += f"<antwort_getippt>\n{escape(answer.strip(), quote=False)}\n</antwort_getippt>\n"
+    context += (f"<korrektur punkte=\"{_num(grade['punkte']) or 0}\" bewertung=\"{grade['bewertung']}\">\n"
+                f"{escape(grade_text(grade), quote=False)}\n</korrektur>\n")
+    messages = []
+    for i, m in enumerate(history):
+        text = escape(m["text"], quote=False)
+        messages.append({"role": m["role"], "content": f"{context}\n<nachricht>\n{text}\n</nachricht>" if i == 0 else text})
+    return {
+        "model": model, "max_tokens": max_tokens, "thinking": {"type": "adaptive"},
+        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": DISCUSS_SCHEMA}},
+        "system": DISCUSS_SYSTEM, "messages": messages,
+    }
+
+
+def grade_text(grade: dict) -> str:
+    """Korrektur als Text (für die Besprechung und als Verlauf im Browser)."""
+    parts = [grade["rueckmeldung"]]
+    if grade.get("gelesen"):
+        parts.append(f"Gelesen: {grade['gelesen']}")
+    if grade.get("erster_fehler"):
+        parts.append(f"Erster Fehler: {grade['erster_fehler']}")
+    if grade.get("fehlt"):
+        parts.append("Fehlt: " + "; ".join(grade["fehlt"]))
+    return "\n".join(p for p in parts if p)
+
+
+def weak_spot_text(heading: str, grade: dict) -> str:
+    detail = grade.get("erster_fehler") or "; ".join(grade.get("fehlt") or []) or grade.get("rueckmeldung", "")
+    return f"{heading} – {_num(grade['punkte']) or 0}/{_num(grade['max_punkte'])} Punkte: {detail}"

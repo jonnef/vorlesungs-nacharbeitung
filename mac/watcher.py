@@ -14,6 +14,9 @@ Ordnerstruktur (iCloud Drive/Dokumente/Studium):
       Glossar.md        ← legt der Watcher an (wächst mit jeder Vorlesung)
       Klausurvorbereitung.md ← legt der Watcher an (wird mit jeder Vorlesung neu erstellt)
       Prüfungshinweise.md    ← legt der Watcher an (wörtliche Aussagen des Dozenten zur Klausur)
+      Probeklausuren/   ← alte Klausuren/Probeklausuren als PDF (werden hochgeladen und eingelesen)
+        Eingelesen/     ← legt der Watcher an (Aufgaben + Lösungen der alten Klausuren als Markdown)
+        Erstellt/       ← legt der Watcher an (in der Web-App neu erstellte Probeklausuren)
 
 Konfiguration über Umgebungsvariablen (setzt install.sh im LaunchAgent):
     VORLESUNG_SERVER   z. B. http://raspberrypi.local:8000
@@ -43,6 +46,7 @@ STUDIUM = Path(os.environ.get("VORLESUNG_STUDIUM", ICLOUD / "Documents/Studium")
 ROOT = STUDIUM / "Vorlesungen"
 SKRIPTE = os.environ.get("VORLESUNG_SKRIPTE", "Skripte")
 FOLIEN = "Vorlesungsfolien"  # bemalte Folien einzelner Vorlesungen (nur zum Anzeigen)
+PROBEKLAUSUREN = "Probeklausuren"  # alte Klausuren (PDF) rein, eingelesene und neu erstellte als Markdown raus
 SERVER = os.environ.get("VORLESUNG_SERVER", "http://raspberrypi.local:8000").rstrip("/")
 TOKEN = os.environ.get("VORLESUNG_TOKEN", "")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo")
@@ -205,6 +209,28 @@ def sync_exam(module: str, module_dir: Path) -> None:
     log.info("Klausurvorbereitung aktualisiert: %s/Klausurvorbereitung.md", module)
 
 
+def safe_filename(name: str) -> str:
+    return "".join("-" if c in '/\\:*?"<>|' else c for c in name).strip(" .") or "Probeklausur"
+
+
+def sync_practice_exams(module: str, module_dir: Path) -> None:
+    """Eingelesene alte Klausuren nach Probeklausuren/Eingelesen/, neu erstellte nach Probeklausuren/Erstellt/."""
+    try:
+        info = api("GET", f"/api/modules/{quote(module)}/practice-exams")
+    except urllib.error.HTTPError:  # ältere Server-Version ohne Probeklausuren
+        return
+    for item in info.get("items", []):
+        if item["origin"] == "original":
+            target = module_dir / PROBEKLAUSUREN / "Eingelesen" / f"{safe_filename(Path(item['filename']).stem)}.md"
+        else:
+            target = module_dir / PROBEKLAUSUREN / "Erstellt" / f"{safe_filename(item['title'])}.md"
+        if target.exists() and target.read_text() == item["markdown"]:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(item["markdown"])
+        log.info("Probeklausur gespeichert: %s/%s/%s/%s", module, PROBEKLAUSUREN, target.parent.name, target.name)
+
+
 # ---------- Hauptschleife ----------
 
 def process_module(video_dir: Path, state: dict, allow_transcribe: bool) -> bool:
@@ -250,6 +276,29 @@ def process_module(video_dir: Path, state: dict, allow_transcribe: bool) -> bool
             log.warning("Folien %s: keiner Vorlesung zuordenbar – bitte in der Web-App beim Modul zuordnen "
                         "(oder Nummer/Datum der Vorlesung in den Dateinamen schreiben)", pdf.name)
         state["lecture_slides"][key] = digest
+        save_state(state)
+
+    # Alte Klausuren bzw. Probeklausuren: werden auf dem Pi von Claude eingelesen.
+    exams_dir = module_dir / PROBEKLAUSUREN
+    for pdf in sorted(exams_dir.glob("*")) if exams_dir.is_dir() else []:
+        if is_placeholder(pdf):
+            request_download(pdf)
+            continue
+        if pdf.suffix.lower() != ".pdf" or not is_stable(pdf):
+            continue
+        digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
+        key = f"{module}/{pdf.name}"
+        if state.setdefault("practice_exams", {}).get(key) == digest:
+            continue
+        try:
+            res = upload_pdf(module, pdf, "practice-exams")
+            log.info("Probeklausur %s: %s", pdf.name, "hochgeladen, wird eingelesen" if res["created"]
+                     else "war schon vorhanden")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:  # ältere Server-Version ohne Probeklausuren – später erneut versuchen
+                continue
+            log.warning("Probeklausur %s abgelehnt: %s", pdf.name, e.read().decode(errors="replace")[:300])
+        state["practice_exams"][key] = digest
         save_state(state)
 
     transcribed = False
@@ -311,6 +360,7 @@ def process_module(video_dir: Path, state: dict, allow_transcribe: bool) -> bool
     sync_glossary(module, module_dir)
     sync_hints(module, module_dir)
     sync_exam(module, module_dir)
+    sync_practice_exams(module, module_dir)
     return transcribed
 
 

@@ -56,6 +56,12 @@ class Settings:
     exam_effort: str = field(default_factory=lambda: _env("EXAM_EFFORT", "high"))
     exam_max_tokens: int = field(default_factory=lambda: int(_env("EXAM_MAX_TOKENS", "64000")))
 
+    # Probeklausuren: alte Klausuren einlesen (PDF direkt an Claude, inkl. Musterlösungen, wo keine
+    # vorliegen) und auf Abruf neue Probeklausuren im selben Stil erstellen.
+    practice_exam_effort: str = field(default_factory=lambda: _env("PROBEKLAUSUR_EFFORT", "high"))
+    practice_exam_read_max_tokens: int = field(default_factory=lambda: int(_env("PROBEKLAUSUR_EINLESEN_MAX_TOKENS", "32000")))
+    practice_exam_new_max_tokens: int = field(default_factory=lambda: int(_env("PROBEKLAUSUR_NEU_MAX_TOKENS", "48000")))
+
     # Concept Map pro Modul (aus den Glossareinträgen).
     conceptmap_effort: str = field(default_factory=lambda: _env("CONCEPTMAP_EFFORT", "medium"))
     # Deckel inkl. Denkprozess; große Module brauchen Platz für viele Begriffe und Kanten.
@@ -104,6 +110,10 @@ class Settings:
     @property
     def lecture_slides_dir(self) -> Path:
         return self.data_dir / "vorlesungsfolien"
+
+    @property
+    def practice_exam_dir(self) -> Path:
+        return self.data_dir / "probeklausuren"
 
 
 settings = Settings()

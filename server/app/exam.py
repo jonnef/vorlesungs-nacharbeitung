@@ -46,6 +46,11 @@ die Frage im Titel und die Antwort (2–4 Sätze mit Quelle) darin:
    > <Antwort>
 7. `## Checkliste` – kurze Liste zum Abhaken (`- [ ] …`).
 
+Liegen <altklausuren> vor (eingelesene alte Klausuren des Dozenten, Kürzel K1, K2, …), sind sie \
+der beste Beleg dafür, was und wie geprüft wird: Themen, die dort vorkommen, sind hoch relevant \
+(Quelle z. B. „K1 Aufgabe 3“), und die Übungsaufgaben folgen ihrem Format, ihren Aufgabentypen \
+und ihren Formulierungen – als neue Aufgaben, nicht als Kopie.
+
 Kästen: jede Zeile beginnt mit „> “, Leerzeilen im Kasten als „>“; Kästen stehen für sich, \
 nicht innerhalb von Aufzählungen, davor und danach eine Leerzeile. Formeln dürfen in Kästen stehen.
 
@@ -82,9 +87,13 @@ def hint_excerpts(segments: list[dict]) -> list[str]:
     ]
 
 
-def build_request(*, model: str, effort: str, max_tokens: int, module: str, lectures: list[dict]) -> dict:
-    """`lectures`: dicts mit title, notes, segments – in Vorlesungsreihenfolge."""
+def build_request(*, model: str, effort: str, max_tokens: int, module: str, lectures: list[dict],
+                  altklausuren: list[str] | None = None) -> dict:
+    """`lectures`: dicts mit title, notes, segments – in Vorlesungsreihenfolge.
+    `altklausuren`: Kurzfassungen eingelesener alter Klausuren (practice_exams.exam_summary)."""
     parts = [f'<modul name="{escape(module)}">']
+    if altklausuren:
+        parts += ["<altklausuren>", *altklausuren, "</altklausuren>"]
     for i, lec in enumerate(lectures):
         parts.append(f'<vorlesung kuerzel="{code(i)}" titel="{escape(lec["title"])}">')
         parts.append("<notizen>\n" + lec["notes"] + "\n</notizen>")
@@ -105,6 +114,11 @@ def build_request(*, model: str, effort: str, max_tokens: int, module: str, lect
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": "\n".join(parts)}],
     }
+
+
+def source_lecture_ids(sources: list) -> list[int]:
+    """Vorlesungs-IDs aus den source_ids einer Klausurvorbereitung (ohne die Altklausur-Einträge ["K", …])."""
+    return [s[0] for s in sources if isinstance(s[0], int)]
 
 
 def legend(lectures: list[dict]) -> str:

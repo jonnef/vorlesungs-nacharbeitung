@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Probeklausuren {{ module.name }}{% endblock %}
+{% block content %}
+{% set tab = "probeklausuren" %}{% include "_module_nav.html" %}
+<style>
+  .pe-list { list-style:none; padding:0; margin:0; }
+  .pe-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px; padding:10px 0; border-top:1px solid var(--line); }
+  .pe-list li:first-child { border-top:0; padding-top:0; }
+  .pe-list .grow { flex:1 1 220px; }
+  .pe-new textarea { width:100%; box-sizing:border-box; font:inherit; padding:8px 10px; border-radius:8px;
+                     border:1px solid var(--line); background:var(--bg); color:var(--fg); min-height:64px; }
+</style>
+{% set labels = {"estimated": "wartet auf Freigabe", "blocked": "Budget reicht nicht", "submitted": "in Arbeit",
+                 "done": "fertig", "failed": "Fehler"} %}
+{% set back = "/modules/" ~ module.id ~ "/probeklausuren" %}
+
+<h2>Neue Probeklausur</h2>
+<div class="card pe-new">
+  {% if template_count or lecture_count %}
+  <p class="muted" style="margin-top:0">Claude erstellt eine neue Klausur im Format
+    {%- if template_count %} deiner {{ template_count }} eingelesenen alten Klausur{{ "" if template_count == 1 else "en" }}
+    (Bearbeitungszeit, Punkte, Aufgabentypen, Formulierungen){% else %}, das der Dozent angekündigt hat{% endif %}
+    {%- if lecture_count %} – mit Inhalten aus {{ lecture_count }} Vorlesung{{ "" if lecture_count == 1 else "en" }}{% endif %}:
+    teils abgewandelte Aufgaben, teils neu erfundene Fragen, jeweils mit Musterlösung und Punkteverteilung.
+    Jede neue Probeklausur vermeidet die Aufgaben der früheren.</p>
+  {% if not demo %}
+  <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren/neu">
+    <label for="wuensche" class="muted">Wünsche (optional)</label>
+    <textarea id="wuensche" name="wuensche" maxlength="2000"
+      placeholder="z. B. nur Kapitel 3–5 · mehr Verständnisfragen, weniger Rechnen · kürzer, 45 Minuten · schwerer als die Altklausur"></textarea>
+    <button style="margin-top:8px">Neue Probeklausur erstellen</button>
+  </form>
+  <p class="muted" style="margin-bottom:0">Kostet je nach Umfang etwa 0,10–0,50 $; die Höchstkosten stehen danach dabei.
+    Fertig ist sie meist nach einigen Minuten (Batch-Verarbeitung) – mit Mitteilungen aufs Handy kommt Bescheid.</p>
+  {% endif %}
+  {% else %}
+  <p class="muted" style="margin:0">Lade unten eine alte Klausur hoch oder warte, bis die ersten Notizen fertig sind –
+    dann lassen sich hier neue Probeklausuren erstellen.</p>
+  {% endif %}
+</div>
+
+{% if created %}
+<div class="card">
+  <ul class="pe-list">
+    {% for p in created %}
+    <li>
+      <span class="grow"><a href="{{ request.state.base }}/probeklausuren/{{ p.id }}"><strong>{{ p.title }}</strong></a>
+        <span class="muted">· {{ p.created_at[8:10] }}.{{ p.created_at[5:7] }}.
+        {%- if p.markdown %} · {{ (p.markdown|task_count) }} Aufgaben{% endif %}
+        {%- if p.wish %} · „{{ p.wish|truncate(60) }}“{% endif %}</span></span>
+      {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>{% endif %}
+      {% if p.latest and p.latest.error and p.latest.status != "done" %}<div class="err" style="flex-basis:100%;font-size:14px">{{ p.latest.error }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<h2>Alte Klausuren</h2>
+<div class="card">
+  {% if originals %}
+  <ul class="pe-list">
+    {% for p in originals %}
+    <li>
+      <span class="grow"><a href="{{ request.state.base }}/probeklausuren/{{ p.id }}"><strong>{{ p.title }}</strong></a>
+        <span class="muted">· {{ p.filename }} · {{ p.page_count }} Seite{{ "" if p.page_count == 1 else "n" }}
+        {%- if p.data %} · {{ p.data.aufgaben|length }} Aufgaben{% if p.data.gesamtpunkte %} · {{ p.data.gesamtpunkte|round|int }} Punkte{% endif %}
+        {%- if p.data.bearbeitungszeit_min %} · {{ p.data.bearbeitungszeit_min }} min{% endif %}{% endif %}</span></span>
+      {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>
+        {% if not demo and p.latest.status in ("estimated", "blocked") %}
+        <form class="inline" method="post" action="{{ request.state.base }}/jobs/{{ p.latest.id }}/submit">
+          <input type="hidden" name="back" value="{{ back }}"><button class="secondary">Jetzt einlesen</button></form>
+        {% endif %}
+      {% elif not p.latest and not demo %}
+        <form class="inline" method="post" action="{{ request.state.base }}/probeklausuren/{{ p.id }}/einlesen"><button class="secondary">Einlesen</button></form>
+      {% endif %}
+      {% if p.latest and p.latest.error and p.latest.status != "done" %}<div class="err" style="flex-basis:100%;font-size:14px">{{ p.latest.error }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted" style="margin-top:0">Noch keine alten Klausuren. Am besten Altklausuren oder Probeklausuren des
+    Dozenten, gern mit Lösungen – fehlen sie, schreibt Claude eine Musterlösung.</p>
+  {% endif %}
+  {% if not demo %}
+  <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren/hochladen" enctype="multipart/form-data" style="margin-top:12px">
+    <input type="file" name="files" accept=".pdf" multiple required>
+    <input type="submit" value="PDFs hochladen">
+  </form>
+  <p class="muted" style="margin-bottom:0">Auch eingescannte Klausuren gehen. Claude liest das PDF direkt (Text, Formeln,
+    Tabellen, Skizzen) – etwa 0,05–0,30 $ pro Klausur. Tipp: PDFs in <code>Studium/{{ module.name }}/Probeklausuren/</code>
+    auf dem Mac werden automatisch hochgeladen. Eingelesene Klausuren fließen auch in die Klausurvorbereitung ein.</p>
+  {% endif %}
+</div>
+{% endblock %}

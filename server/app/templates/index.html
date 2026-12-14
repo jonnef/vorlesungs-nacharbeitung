@@ -86,7 +86,7 @@
     {% for j in attention.jobs %}
     <li>{% set job = j %}{% include "_status.html" with context %}
       <a href="{{ request.state.base }}{{ j.link }}">{{ j.label }}</a>
-      <span class="muted">· {{ j.module }}{% if j.kind not in ("exam", "conceptmap", "cardcheck") %} · {{ j.title }}{% endif %}
+      <span class="muted">· {{ j.module }}{% if j.kind not in ("exam", "conceptmap", "cardcheck") and j.title %} · {{ j.title }}{% endif %}
         · max. {{ "%.2f"|format(j.cost_est_usd) }} USD</span>
       {% if j.error %}<div class="err" style="font-size:14px">{{ j.error }}</div>{% endif %}</li>
     {% endfor %}

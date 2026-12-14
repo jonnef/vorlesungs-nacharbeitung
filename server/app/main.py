@@ -19,7 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import answercheck, cards, conceptmap, demo, exam, glossary, hints, ordering, push, search, slides, speech
+from . import (answercheck, cards, conceptmap, demo, exam, glossary, hints, ordering, practice_exams, push, search,
+               slides, speech)
 from .config import settings
 from .db import Database
 from .render import render_inline, render_notes, strip_title, with_toc
@@ -47,6 +48,18 @@ def _notify_notes_done(job: dict) -> None:
 
 
 service.on_notes_done.append(_notify_notes_done)
+
+
+def _notify_practice_exam_done(row: dict, job: dict) -> None:
+    """Mitteilung, wenn eine auf Abruf erstellte Probeklausur fertig ist (Batch kann eine Weile dauern)."""
+    if settings.demo_mode or row["origin"] != "erstellt" or not pusher.count():
+        return
+    threading.Thread(target=pusher.send, daemon=True, kwargs={
+        "title": f"{row['title']} fertig", "body": row["module"],
+        "url": f"/probeklausuren/{row['id']}", "tag": f"probeklausur-{row['id']}"}).start()
+
+
+service.on_practice_exam_done.append(_notify_practice_exam_done)
 
 
 def send_reminder() -> None:
@@ -189,6 +202,26 @@ def _add_lecture_slides(module_id: int, upload: UploadFile, lecture_id: int | No
         tmp.unlink(missing_ok=True)
 
 
+def _add_practice_exam(module_id: int, upload: UploadFile) -> tuple[int, bool]:
+    tmp = _save_upload(upload)
+    try:
+        return service.add_practice_exam(module_id, upload.filename or "Klausur.pdf", tmp)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _practice_markdown(pe: dict) -> str:
+    """Probeklausur als Datei; bei neu erstellten vorneweg die Kürzel der Vorlesungen."""
+    md = pe["markdown"].strip() + "\n"
+    if pe["lecture_ids"]:
+        titles = {r["id"]: r["title"] for r in _all(
+            "SELECT id, title FROM lectures WHERE module_id = ?", pe["module_id"])}
+        md = exam.legend([{"title": titles.get(i, "(gelöscht)")} for i in pe["lecture_ids"]]) + "\n\n" + md
+    return md
+
+
 def _create_job(lecture_id: int) -> int:
     try:
         return service.create_job(lecture_id)
@@ -199,6 +232,7 @@ def _create_job(lecture_id: int) -> int:
 
 templates.env.filters["inline_md"] = render_inline
 templates.env.filters["fromjson"] = lambda s: json.loads(s or "[]")
+templates.env.filters["task_count"] = lambda md: len(practice_exams.task_headings(md))
 
 
 def _glossary_markdown(module: dict) -> str:
@@ -260,6 +294,24 @@ def api_upload_lecture_slides(module_name: str, file: UploadFile = File(...)):
     if res["lecture_id"]:
         title = _get("SELECT title FROM lectures WHERE id = ?", res["lecture_id"])["title"]
     return {**res, "lecture_title": title}
+
+
+@app.post("/api/modules/{module_name}/practice-exams", dependencies=[Depends(api_auth)])
+def api_upload_practice_exam(module_name: str, file: UploadFile = File(...)):
+    """Alte Klausur bzw. Probeklausur (PDF) aus Studium/<Modul>/Probeklausuren/ – wird eingelesen."""
+    module_id = service.get_or_create_module(module_name)
+    pe_id, created = _add_practice_exam(module_id, file)
+    return {"practice_exam_id": pe_id, "created": created}
+
+
+@app.get("/api/modules/{module_name}/practice-exams", dependencies=[Depends(api_auth)])
+def api_practice_exams(module_name: str):
+    """Fertige Probeklausuren als Markdown (der Watcher legt sie in iCloud ab)."""
+    row = _all("SELECT id FROM modules WHERE name = ?", module_name)
+    items = service.module_practice_exams(row[0]["id"]) if row else []
+    return {"items": [{"id": p["id"], "origin": p["origin"], "title": p["title"], "filename": p["filename"],
+                       "updated_at": p["updated_at"], "markdown": _practice_markdown(p)}
+                      for p in items if p["markdown"]]}
 
 
 @app.post("/api/modules/{module_name}/lectures", dependencies=[Depends(api_auth)])
@@ -334,7 +386,8 @@ def api_exam(module_name: str):
 # ---------- Weboberfläche ----------
 
 JOB_KIND_LABELS = {"notes": "Notizen", "glossary": "Glossar", "hints": "Prüfungshinweise", "cards": "Karteikarten",
-                   "cardcheck": "Karten aussortieren", "conceptmap": "Concept Map", "exam": "Klausurvorbereitung"}
+                   "cardcheck": "Karten aussortieren", "conceptmap": "Concept Map", "exam": "Klausurvorbereitung",
+                   "pexam_read": "Probeklausur einlesen", "pexam_new": "Probeklausur erstellen"}
 
 
 def _job_link(job: dict) -> str:
@@ -343,6 +396,7 @@ def _job_link(job: dict) -> str:
     return {"glossary": f"/modules/{m}/glossar", "hints": f"/modules/{m}/pruefungshinweise",
             "cards": f"/lernen/karten?modul={m}", "cardcheck": f"/lernen/karten?modul={m}",
             "conceptmap": f"/modules/{m}/concept-map", "exam": f"/modules/{m}/klausur",
+            "pexam_read": f"/modules/{m}/probeklausuren", "pexam_new": f"/modules/{m}/probeklausuren",
             }.get(job["kind"], f"/lectures/{job['lecture_id']}")
 
 
@@ -410,6 +464,7 @@ def module_page(request: Request, module_id: int):
         "hints_status": service.hints_status(module_id),
         "cards_status": service.cards_status(module_id),
         "plan": next((p for p in service.exam_plans(date.today()) if p["id"] == module_id), None),
+        "practice": service.module_practice_exams(module_id),
         "conceptmap": service.module_conceptmap(module_id)})
 
 
@@ -533,6 +588,94 @@ def exam_regenerate(request: Request, module_id: int):
     except anthropic.APIError as e:
         raise HTTPException(502, f"Claude-API-Fehler bei der Token-Zählung: {api_error_text(e)}") from e
     return _redirect(request, f"/modules/{module_id}/klausur")
+
+
+@app.get("/modules/{module_id}/probeklausuren", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+def practice_exams_page(request: Request, module_id: int):
+    module = _get("SELECT * FROM modules WHERE id = ?", module_id)
+    items = service.module_practice_exams(module_id)
+    return templates.TemplateResponse(request, "practice_exams.html", {
+        "module": module, "b": _budget(),
+        "created": [p for p in items if p["origin"] == "erstellt"],
+        "originals": [p for p in items if p["origin"] == "original"],
+        "lecture_count": len(service.exam_lectures(module_id)),
+        "template_count": len(service.practice_exam_templates(module_id))})
+
+
+@app.post("/modules/{module_id}/probeklausuren/hochladen", dependencies=[Depends(web_auth)])
+def practice_exams_upload(request: Request, module_id: int, files: list[UploadFile] = File(...)):
+    _get("SELECT id FROM modules WHERE id = ?", module_id)
+    for f in files:
+        _add_practice_exam(module_id, f)
+    return _redirect(request, f"/modules/{module_id}/probeklausuren")
+
+
+@app.post("/modules/{module_id}/probeklausuren/neu", dependencies=[Depends(web_auth)])
+def practice_exams_new(request: Request, module_id: int, wuensche: str = Form("")):
+    _get("SELECT id FROM modules WHERE id = ?", module_id)
+    try:
+        pe_id = service.create_new_practice_exam(module_id, wuensche[:2000])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except anthropic.APIError as e:
+        raise HTTPException(502, f"Claude-API-Fehler bei der Token-Zählung: {api_error_text(e)}") from e
+    return _redirect(request, f"/probeklausuren/{pe_id}")
+
+
+def _practice_or_404(pe_id: int) -> dict:
+    try:
+        return service.practice_exam(pe_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.get("/probeklausuren/{pe_id}.md", response_class=PlainTextResponse, dependencies=[Depends(web_auth)])
+def practice_exam_md(pe_id: int):
+    pe = _practice_or_404(pe_id)
+    if not pe["markdown"]:
+        raise HTTPException(404, "Noch nicht fertig")
+    filename = quote(f"{pe['title']} {pe['module']}.md")
+    return PlainTextResponse(_practice_markdown(pe), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
+
+
+@app.get("/probeklausuren/{pe_id}.pdf", dependencies=[Depends(web_auth)])
+def practice_exam_pdf(pe_id: int):
+    pe = _practice_or_404(pe_id)
+    if pe["origin"] != "original":
+        raise HTTPException(404, "Kein PDF")
+    return FileResponse(service.practice_exam_path(pe), media_type="application/pdf", filename=pe["filename"])
+
+
+@app.get("/probeklausuren/{pe_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+def practice_exam_page(request: Request, pe_id: int):
+    pe = _practice_or_404(pe_id)
+    module = _get("SELECT * FROM modules WHERE id = ?", pe["module_id"])
+    html = None
+    if pe["markdown"]:
+        html = exam.link_citations(render_notes(pe["markdown"]), pe["lecture_ids"], request.state.base)
+    return templates.TemplateResponse(request, "practice_exam.html", {
+        "module": module, "pe": pe, "html": html, "b": _budget(),
+        "minutes": (pe["data"] or {}).get("bearbeitungszeit_min") or practice_exams.duration_min(pe["markdown"])})
+
+
+@app.post("/probeklausuren/{pe_id}/einlesen", dependencies=[Depends(web_auth)])
+def practice_exam_reread(request: Request, pe_id: int):
+    pe = _practice_or_404(pe_id)
+    if pe["origin"] != "original":
+        raise HTTPException(400, "Nur hochgeladene Klausuren lassen sich neu einlesen.")
+    try:
+        service.create_practice_read_job(pe_id)
+    except anthropic.APIError as e:
+        raise HTTPException(502, f"Claude-API-Fehler bei der Token-Zählung: {api_error_text(e)}") from e
+    return _redirect(request, f"/probeklausuren/{pe_id}")
+
+
+@app.post("/probeklausuren/{pe_id}/loeschen", dependencies=[Depends(web_auth)])
+def practice_exam_delete(request: Request, pe_id: int):
+    pe = _practice_or_404(pe_id)
+    service.delete_practice_exam(pe_id)
+    return _redirect(request, f"/modules/{pe['module_id']}/probeklausuren")
 
 
 @app.get("/modules/{module_id}/glossar", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
@@ -1021,7 +1164,7 @@ def new_job(request: Request, lecture_id: int):
 
 
 @app.post("/jobs/{job_id}/submit", dependencies=[Depends(web_auth)])
-def submit_job(request: Request, job_id: int):
+def submit_job(request: Request, job_id: int, back: str = Form("")):
     job = _get("SELECT * FROM jobs WHERE id = ?", job_id)
     try:
         service.submit_job(job_id)
@@ -1031,7 +1174,9 @@ def submit_job(request: Request, job_id: int):
         service._set(job_id, error=f"Abschicken fehlgeschlagen: {api_error_text(e)}")
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return _redirect(request, f"/lectures/{job['lecture_id']}")
+    if back:
+        return _redirect(request, _safe_back(back, "/"))
+    return _redirect(request, f"/lectures/{job['lecture_id']}" if job["lecture_id"] else "/")
 
 
 @app.post("/poll", dependencies=[Depends(web_auth)])
@@ -1044,8 +1189,9 @@ def poll_now(request: Request, back: str = Form("/")):
 @app.get("/kosten", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
 def usage_page(request: Request):
     rows = _all(
-        "SELECT u.*, l.title, l.id AS lecture_id, j.kind FROM usage_log u"
+        "SELECT u.*, l.title, l.id AS lecture_id, j.kind, m.name AS module_name FROM usage_log u"
         " LEFT JOIN jobs j ON j.id = u.job_id LEFT JOIN lectures l ON l.id = j.lecture_id"
+        " LEFT JOIN modules m ON m.id = j.module_id"
         " ORDER BY u.id DESC LIMIT 200"
     )
     return templates.TemplateResponse(request, "usage.html", {"rows": rows, "b": _budget()})

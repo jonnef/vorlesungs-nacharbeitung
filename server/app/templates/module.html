@@ -46,6 +46,12 @@
     {% elif exam.markdown %}<span class="v small">Stand {{ exam.updated_at[8:10] }}.{{ exam.updated_at[5:7] }}.</span>
     <span class="s">aus {{ exam.lectures|length }} Vorlesungen</span>
     {% else %}<span class="v small">noch keine</span><span class="s">entsteht, sobald Notizen fertig sind</span>{% endif %}</a>
+  {% set made = practice|selectattr("origin", "equalto", "erstellt")|list %}
+  {% set originals = practice|selectattr("origin", "equalto", "original")|list %}
+  <a class="tile" href="{{ base }}/probeklausuren" aria-label="Probeklausuren: {{ made|length }} erstellt"><span class="k">🧪 Probeklausuren</span>
+    {% if practice %}<span class="v">{{ made|length }}</span>
+    <span class="s">erstellt · {{ originals|length }} alte Klausur{{ "" if originals|length == 1 else "en" }} eingelesen</span>
+    {% else %}<span class="v small">noch keine</span><span class="s">alte Klausuren hochladen, neue erstellen lassen</span>{% endif %}</a>
 </div>
 
 <div class="card exam-date">

@@ -1,5 +1,6 @@
 """SQLite-Datenbank (eine Datei, keine zusätzliche Software auf dem Pi nötig)."""
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -48,12 +49,16 @@ CREATE TABLE IF NOT EXISTS lectures (
 
 -- kind: notes (Lernnotizen aus dem Transkript), glossary (Glossar aus den Notizen) oder
 --       exam (Klausurvorbereitung des ganzen Moduls; hängt an dessen letzter Vorlesung,
---       source_ids = [[lecture_id, notes_job_id, hints_job_id], …] der verwendeten Quellen)
---       oder hints (Prüfungshinweise einer Vorlesung, source_job_id = Notizen-Job)
+--       source_ids = [[lecture_id, notes_job_id, hints_job_id], …, ["K", probeklausur_id, job_id], …]
+--       der verwendeten Quellen) oder hints (Prüfungshinweise einer Vorlesung, source_job_id = Notizen-Job)
+--       oder pexam_read / pexam_new (Probeklausur einlesen bzw. neu erstellen; ohne Vorlesung,
+--       source_ids = {"probeklausur": id, …})
+-- module_id: Modul des Jobs (bei Jobs ohne Vorlesung die einzige Zuordnung)
 -- status: estimated (wartet auf Freigabe), blocked (Budget), submitted, done, failed
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
-    lecture_id INTEGER NOT NULL REFERENCES lectures(id) ON DELETE CASCADE,
+    lecture_id INTEGER REFERENCES lectures(id) ON DELETE CASCADE,
+    module_id INTEGER REFERENCES modules(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'notes',
     source_job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
     source_ids TEXT,
@@ -167,6 +172,23 @@ CREATE TABLE IF NOT EXISTS card_reviews (
     client_id TEXT
 );
 
+-- Probeklausuren: origin 'original' = hochgeladene alte Klausur (PDF, wird von Claude eingelesen),
+-- 'erstellt' = auf Abruf neu erstellt. Der Inhalt steht im neuesten Job dazu (pexam_read bzw. pexam_new,
+-- source_ids.probeklausur = id); data_json = eingelesene Struktur (Aufgaben, Punkte, Zeit …) einer Vorlage.
+-- wish: Wünsche zur neuen Probeklausur (z. B. „nur Kapitel 3–5“).
+CREATE TABLE IF NOT EXISTS practice_exams (
+    id INTEGER PRIMARY KEY,
+    module_id INTEGER NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL,
+    title TEXT NOT NULL,
+    filename TEXT,
+    sha256 TEXT,
+    page_count INTEGER,
+    wish TEXT,
+    data_json TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS usage_log (
     id INTEGER PRIMARY KEY,
     job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
@@ -204,6 +226,9 @@ class Database:
             conn.execute("ALTER TABLE jobs ADD COLUMN source_job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL")
         if "source_ids" not in cols:
             conn.execute("ALTER TABLE jobs ADD COLUMN source_ids TEXT")
+        job_info = {r["name"]: r for r in conn.execute("PRAGMA table_info(jobs)")}
+        if "module_id" not in job_info or job_info["lecture_id"]["notnull"]:
+            Database._rebuild_jobs(conn)
         if "note" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage_log)")}:
             conn.execute("ALTER TABLE usage_log ADD COLUMN note TEXT")
         if "exam_date" not in {r["name"] for r in conn.execute("PRAGMA table_info(modules)")}:
@@ -224,6 +249,27 @@ class Database:
                          ("kept", "INTEGER NOT NULL DEFAULT 0")):
             if col not in card_cols:
                 conn.execute(f"ALTER TABLE cards ADD COLUMN {col} {typ}")
+
+    @staticmethod
+    def _rebuild_jobs(conn) -> None:
+        """Jobs ohne Vorlesung erlauben (lecture_id darf NULL sein) und module_id ergänzen.
+
+        SQLite kann NOT NULL nicht per ALTER entfernen: Tabelle nach dem Muster aus der SQLite-Doku
+        neu anlegen, Daten kopieren, umbenennen – mit ausgeschalteten Fremdschlüsseln, damit
+        Glossar, Karten und Kosten, die auf Jobs verweisen, erhalten bleiben.
+        """
+        old_cols = [r["name"] for r in conn.execute("PRAGMA table_info(jobs)")]
+        create = re.search(r"CREATE TABLE IF NOT EXISTS jobs \((.*?)\n\);", SCHEMA, re.S).group(1)
+        cols = ", ".join(c for c in old_cols if c != "module_id")
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.executescript(
+            f"BEGIN; CREATE TABLE jobs_neu ({create}\n);"
+            f" INSERT INTO jobs_neu ({cols}) SELECT {cols} FROM jobs;"
+            " UPDATE jobs_neu SET module_id = (SELECT module_id FROM lectures WHERE lectures.id = jobs_neu.lecture_id)"
+            "  WHERE module_id IS NULL;"
+            " DROP TABLE jobs; ALTER TABLE jobs_neu RENAME TO jobs; COMMIT;")
+        conn.execute("PRAGMA foreign_keys = ON")
 
     @contextmanager
     def connect(self):

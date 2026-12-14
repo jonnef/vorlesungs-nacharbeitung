@@ -147,6 +147,9 @@ Studium/
     Glossar.md           ← Glossar des Moduls, wächst mit jeder Vorlesung
     Klausurvorbereitung.md ← Klausurthemen des Moduls, wird mit jeder Vorlesung aktualisiert
     Prüfungshinweise.md    ← wörtliche Aussagen des Dozenten zur Klausur, mit Quellen
+    Probeklausuren/        ← alte Klausuren/Probeklausuren als PDF hineinlegen
+      Eingelesen/          ← legt der Watcher an: Aufgaben + Lösungen der alten Klausuren
+      Erstellt/            ← legt der Watcher an: neu erstellte Probeklausuren
 ```
 
 1. PDFs des Dozenten in `Studium/<Modul>/Skripte/` legen. Jedes Skript bekommt ein Kürzel, das
@@ -169,7 +172,8 @@ mit dem neuen Material erneut (die aktualisierte Fassung landet auch wieder in i
   Karten) und **Kosten**; rechts zeigt ein Balken, wie viel vom Monatsbudget verbraucht ist.
 - Jedes Modul hat Reiter: **Übersicht** (Kacheln für Lernen, Glossar, Concept Map, Prüfungshinweise,
   Klausurvorbereitung, darunter Klausurtermin und Vorlesungen), **Glossar**, **Concept Map**,
-  **Prüfungshinweise**, **Klausurvorbereitung** und **Materialien** (Skripte hochladen, bemalte Folien zuordnen).
+  **Prüfungshinweise**, **Klausurvorbereitung**, **Probeklausuren** und **Materialien** (Skripte hochladen,
+  bemalte Folien zuordnen).
 - Vorlesungen mit noch nicht geöffneten Notizen sind mit „NEU“ markiert.
 
 ## Startseite „Heute“ und Klausurtermine
@@ -352,6 +356,47 @@ mit aufklappbarer Antwort und einer Checkliste zum Abhaken.
   als `Studium/<Modul>/Klausurvorbereitung.md` in iCloud ab.
 - Kosten: je nach Anzahl der Vorlesungen etwa 0,20–0,60 $ pro Fassung (Batch-Preise).
 
+## Probeklausuren
+
+Pro Modul (Reiter **Probeklausuren**) lassen sich alte Klausuren einlesen und auf Knopfdruck neue
+Probeklausuren im selben Stil erstellen – für jedes Fach, nicht nur Rechenaufgaben (Verständnisfragen,
+Fallbearbeitungen, Essays, Multiple Choice, Programmieraufgaben …).
+
+**Alte Klausuren einlesen**
+
+- PDF hochladen (Web-App) oder in `Studium/<Modul>/Probeklausuren/` legen (der Watcher lädt es hoch).
+  Auch eingescannte Klausuren gehen: Claude bekommt das PDF direkt und liest Text, Formeln, Tabellen und
+  Skizzen.
+- Heraus kommt die Klausur zum Üben: Bearbeitungszeit, Punkte, Hilfsmittel und alle Aufgaben mit
+  zugeklappter Lösung – aus dem PDF, wenn eine drinsteht, sonst eine von Claude erstellte Musterlösung
+  (so gekennzeichnet). Dazu eine kurze Beschreibung des Stils (Aufbau, Aufgabentypen, typische
+  Formulierungen). Ergeben die Aufgaben nicht die angegebene Punktzahl oder war etwas unleserlich, steht
+  ein Hinweis dabei.
+- Eingelesene Klausuren fließen auch in die **Klausurvorbereitung** ein (Kürzel K1, K2, …): Themen aus
+  Altklausuren gelten als hoch relevant, die Übungsaufgaben folgen ihrem Format. Nach dem Einlesen wird
+  die Klausurvorbereitung deshalb automatisch neu erstellt.
+- Kosten: etwa 0,05–0,30 $ pro Klausur (je nach Seitenzahl). Höchstens 100 Seiten pro PDF.
+
+**Neue Probeklausur auf Abruf**
+
+- „Neue Probeklausur erstellen“, optional mit Wünschen („nur Kapitel 3–5“, „mehr Verständnisfragen“,
+  „45 Minuten“, „schwerer als die Altklausur“ …).
+- Grundlage: die eingelesenen alten Klausuren (Format, Punkte, Aufgabentypen, Stil), die Notizen aller
+  Vorlesungen und die Prüfungshinweise des Dozenten. Etwa die Hälfte der Aufgaben sind Abwandlungen der
+  alten Aufgaben (andere Zahlen, anderer Fall, umgedrehte Frage), der Rest sind neu erfundene Fragen zu
+  Themen aus den Vorlesungen. Was laut Dozent nicht drankommt, bleibt draußen.
+- Jede Aufgabe hat eine zugeklappte **Musterlösung mit Punkteverteilung** und Quellen (`[V2 00:41:10]`
+  führt zur Stelle in der Vorlesung). Jede neue Probeklausur kennt die Aufgaben der früheren und
+  wiederholt sie nicht.
+- Es geht auch ohne alte Klausur (dann im Format, das der Dozent angekündigt hat) oder nur mit alten
+  Klausuren ohne Notizen.
+- **Klausur starten** zeigt einen Countdown über die Bearbeitungszeit und klappt alle Lösungen zu; die
+  Zeit läuft beim Neuladen weiter.
+- Fertig nach meist einigen Minuten (Batch-API); mit Mitteilungen aufs Handy kommt „Probeklausur 3
+  fertig“. Der Watcher legt sie als `Studium/<Modul>/Probeklausuren/Erstellt/Probeklausur 3.md` ab.
+- Kosten: etwa 0,10–0,50 $ pro Probeklausur, je nach Zahl der Vorlesungen. Wie immer werden die
+  Höchstkosten vorab gezählt und gegen das Monatsbudget geprüft.
+
 ## Als App aufs Handy (Home-Bildschirm)
 
 Die Weboberfläche lässt sich wie eine App installieren – mit Icon, im Vollbild ohne Browserleiste und
@@ -452,6 +497,9 @@ Höchstkosten eines Auftrags.
 | `HINTS_MAX_TOKENS` | `8000` | Deckel für die Prüfungshinweise einer Vorlesung |
 | `EXAM_EFFORT` | `high` | Denkaufwand für die Klausurvorbereitung |
 | `EXAM_MAX_TOKENS` | `64000` | Deckel für die Klausurvorbereitung (inkl. Denkprozess) |
+| `PROBEKLAUSUR_EFFORT` | `high` | Denkaufwand beim Einlesen und Erstellen von Probeklausuren |
+| `PROBEKLAUSUR_EINLESEN_MAX_TOKENS` | `32000` | Deckel fürs Einlesen einer alten Klausur (inkl. Musterlösungen) |
+| `PROBEKLAUSUR_NEU_MAX_TOKENS` | `48000` | Deckel für eine neue Probeklausur |
 | `PUSH_REMINDER_TIME` | `18:00` | Uhrzeit der täglichen Erinnerung an fällige Karten (leer = keine) |
 | `PUSH_CONTACT` | `mailto:vorlesungen@example.org` | Absender-Kontakt für den Push-Dienst; bei Problemen auf dem iPhone die eigene Adresse eintragen |
 | `API_TOKEN` | – | gemeinsamer Schlüssel für den Mac-Watcher |

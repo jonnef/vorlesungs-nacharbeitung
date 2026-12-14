@@ -11,6 +11,7 @@
                                 ("conceptmap", "Concept Map", "/concept-map"),
                                 ("hinweise", "Prüfungshinweise", "/pruefungshinweise"),
                                 ("klausur", "Klausurvorbereitung", "/klausur"),
+                                ("probeklausuren", "Probeklausuren", "/probeklausuren"),
                                 ("materialien", "Materialien", "/materialien")] %}
   <a href="{{ request.state.base }}/modules/{{ module.id }}{{ path }}"{% if tab == key %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}

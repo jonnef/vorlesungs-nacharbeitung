@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}{{ pe.title }} · {{ module.name }}{% endblock %}
+{% block content %}
+{% set tab = "probeklausuren" %}{% include "_module_nav.html" %}
+<style>
+  .exam-timer { position:sticky; top:8px; z-index:5; display:flex; align-items:center; gap:12px; justify-content:space-between; }
+  .exam-timer .clock { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .exam-timer.over { border-color:#d33; }
+  .exam-timer.over .clock { color:#d33; }
+</style>
+{% set labels = {"estimated": "wartet auf Freigabe", "blocked": "Budget reicht nicht", "submitted": "in Arbeit",
+                 "done": "fertig", "failed": "Fehler"} %}
+<div class="crumb"><a href="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren">Probeklausuren</a> ›</div>
+
+<div class="card">
+  <strong>{{ pe.title }}</strong>
+  <span class="muted">· {{ "alte Klausur" if pe.origin == "original" else "neu erstellt" }}
+    {%- if pe.updated_at %} · Stand {{ pe.updated_at[8:10] }}.{{ pe.updated_at[5:7] }}.{% endif %}
+    {%- if pe.wish %} · Wünsche: „{{ pe.wish }}“{% endif %}</span>
+  {% set latest = pe.latest %}
+  {% if latest and latest.status != "done" %}
+    <div style="margin-top:8px"><span class="status s-{{ latest.status }}">{{ labels[latest.status] }}</span>
+    {% if latest.status in ("estimated", "blocked", "submitted") %}<span class="muted">
+      {{ "Wird eingelesen" if pe.origin == "original" else "Wird erstellt" }}{% if not demo %} · höchstens {{ "%.2f"|format(latest.cost_est_usd) }} USD{% endif %}
+      {% if latest.status == "submitted" %} · meist nach einigen Minuten fertig – Seite später neu laden{% endif %}</span>{% endif %}
+    {% if latest.error %}<p class="err">{{ latest.error }}</p>{% endif %}
+    {% if not demo and latest.status in ("estimated", "blocked") %}
+      <form class="inline" method="post" action="{{ request.state.base }}/jobs/{{ latest.id }}/submit">
+        <input type="hidden" name="back" value="/probeklausuren/{{ pe.id }}"><button>Jetzt starten</button></form>
+    {% endif %}</div>
+  {% endif %}
+  <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center">
+    {% if pe.markdown %}<a href="{{ request.state.base }}/probeklausuren/{{ pe.id }}.md">Markdown herunterladen</a>{% endif %}
+    {% if pe.origin == "original" %}<a href="{{ request.state.base }}/probeklausuren/{{ pe.id }}.pdf" target="_blank">Original-PDF</a>{% endif %}
+    {% if not demo %}
+      {% if pe.origin == "original" and not (latest and latest.status in ("estimated", "blocked", "submitted")) %}
+      <form class="inline" method="post" action="{{ request.state.base }}/probeklausuren/{{ pe.id }}/einlesen"><button class="secondary">Neu einlesen</button></form>
+      {% endif %}
+      <form class="inline" method="post" action="{{ request.state.base }}/probeklausuren/{{ pe.id }}/loeschen"
+            onsubmit="return confirm('{{ pe.title }} löschen?')"><button class="secondary">Löschen</button></form>
+    {% endif %}
+  </div>
+</div>
+
+{% if pe.warnings %}
+<div class="card warn">
+  <strong>Bitte prüfen:</strong>
+  <ul>{% for w in pe.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if html %}
+<div class="card exam-timer" id="timer" data-minutes="{{ minutes or 0 }}" data-key="probeklausur-start-{{ pe.id }}-{{ pe.updated_at }}">
+  <span><span class="clock" data-clock>{% if minutes %}{{ minutes }}:00{% else %}0:00{% endif %}</span>
+    <span class="muted" data-label>{% if minutes %}Bearbeitungszeit {{ minutes }} Minuten{% else %}Stoppuhr{% endif %}</span></span>
+  <span><button type="button" data-start>Klausur starten</button>
+    <button type="button" class="secondary" data-stop hidden>Beenden</button></span>
+</div>
+<div class="notes-tools"><button type="button" class="secondary" data-open>Alle Lösungen aufklappen</button>
+  <button type="button" class="secondary" data-close>Alle zuklappen</button></div>
+<article class="card notes exam">{{ html|safe }}</article>
+{% set module_id = module.id %}{% include "_notes_assets.html" %}
+<script>
+  // Klausur unter Zeitdruck üben: Countdown (bzw. Stoppuhr ohne bekannte Bearbeitungszeit), Start im Browser
+  // gemerkt, damit ein Neuladen der Seite die Zeit nicht zurücksetzt. Beim Start werden alle Lösungen zugeklappt.
+  (function () {
+    var box = document.getElementById("timer"), clock = box.querySelector("[data-clock]");
+    var label = box.querySelector("[data-label]"), start = box.querySelector("[data-start]");
+    var stop = box.querySelector("[data-stop]"), minutes = +box.dataset.minutes, key = box.dataset.key, tick = null;
+    function fmt(sec) { sec = Math.abs(Math.round(sec)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+      return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); }
+    function show() {
+      var t0 = +localStorage.getItem(key); if (!t0) return;
+      var gone = (Date.now() - t0) / 1000;
+      if (!minutes) { clock.textContent = fmt(gone); return; }
+      var left = minutes * 60 - gone;
+      clock.textContent = (left < 0 ? "+" : "") + fmt(left);
+      box.classList.toggle("over", left < 0);
+      label.textContent = left < 0 ? "Zeit ist um – jetzt die Lösungen vergleichen" : "verbleibend";
+    }
+    function running(on) {
+      start.hidden = on; stop.hidden = !on;
+      clearInterval(tick); if (on) { show(); tick = setInterval(show, 1000); }
+    }
+    start.addEventListener("click", function () {
+      try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+      document.querySelectorAll(".exam details.callout").forEach(function (d) { d.open = false; });
+      running(true);
+    });
+    stop.addEventListener("click", function () {
+      show(); try { localStorage.removeItem(key); } catch (e) {}
+      running(false); label.textContent = "beendet – zum Vergleichen die Lösungen aufklappen";
+    });
+    if (localStorage.getItem(key)) running(true);
+  })();
+</script>
+{% elif not (pe.latest and pe.latest.status in ("estimated", "blocked", "submitted", "failed")) %}
+<p class="muted">Noch kein Inhalt.</p>
+{% endif %}
+{% endblock %}

@@ -12,10 +12,13 @@ import anthropic
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
 from anthropic.types.messages.batch_create_params import Request
 
-from . import answercheck, cardcheck, cards, conceptmap, exam, glossary, hints, lecture_slides, pricing
+from . import (answercheck, cardcheck, cards, conceptmap, exam, glossary, hints, lecture_slides,
+               practice_exams, pricing)
 from .config import Settings
 from .db import Database, now
 from .prompt import build_request, validate_citations
+from pypdf import PdfReader
+
 from .scripts import extract_pages, make_kuerzel
 from .selection import select_pages
 
@@ -53,6 +56,7 @@ class Service:
         self._client = client
         self._submit_lock = threading.Lock()
         self.on_notes_done: list = []  # Rückrufe nach fertigen Notizen (z. B. Mitteilung aufs Handy)
+        self.on_practice_exam_done: list = []  # Rückrufe nach eingelesener bzw. neu erstellter Probeklausur
 
     @property
     def client(self) -> anthropic.Anthropic:
@@ -329,17 +333,24 @@ class Service:
         return self._insert_job(lecture_id, "notes", params,
                                 [[p["kuerzel"], p["label"]] for p in pages])
 
-    def _insert_job(self, lecture_id: int, kind: str, params: dict, pages: list,
-                    source_job_id: int | None = None, source_ids: list | None = None) -> int:
-        """Zählt die Tokens, legt den Job mit Höchstkosten an und startet ihn ggf. automatisch."""
+    def _insert_job(self, lecture_id: int | None, kind: str, params: dict, pages: list,
+                    source_job_id: int | None = None, source_ids: list | dict | None = None,
+                    module_id: int | None = None) -> int:
+        """Zählt die Tokens, legt den Job mit Höchstkosten an und startet ihn ggf. automatisch.
+
+        Jobs ohne Vorlesung (Probeklausuren) brauchen module_id; sonst ergibt es sich aus der Vorlesung.
+        """
         input_tokens = self._count_tokens(params)
         estimate = pricing.worst_case_usd(params["model"], input_tokens, params["max_tokens"])
         with self.db.connect() as conn:
+            if module_id is None and lecture_id is not None:
+                module_id = conn.execute("SELECT module_id FROM lectures WHERE id = ?", (lecture_id,)).fetchone()[0]
             job_id = conn.execute(
-                "INSERT INTO jobs (lecture_id, kind, source_job_id, source_ids, status, model, request_json,"
+                "INSERT INTO jobs (lecture_id, module_id, kind, source_job_id, source_ids, status, model, request_json,"
                 " pages_json, input_tokens_est, cost_est_usd, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, 'estimated', ?, ?, ?, ?, ?, ?, ?)",
-                (lecture_id, kind, source_job_id, json.dumps(source_ids) if source_ids is not None else None,
+                " VALUES (?, ?, ?, ?, ?, 'estimated', ?, ?, ?, ?, ?, ?, ?)",
+                (lecture_id, module_id, kind, source_job_id,
+                 json.dumps(source_ids) if source_ids is not None else None,
                  params["model"], json.dumps(params),
                  json.dumps(pages), input_tokens, estimate, now(), now()),
             ).lastrowid
@@ -779,14 +790,21 @@ class Service:
         """Neueste Jobs je Vorlesung (bzw. Modul) und Art, die hängen: Fehler, Freigabe, Budget."""
         kinds = ", ".join(f"'{k}'" for k in self.MODULE_JOB_KINDS)
         with self.db.connect() as conn:
+            # Probeklausur-Jobs hängen an keiner Vorlesung: Titel aus der Probeklausur, ersetzt durch einen
+            # neueren Job derselben Probeklausur; gelöschte Probeklausuren zählen nicht.
             rows = [dict(r) for r in conn.execute(
-                "SELECT j.id, j.kind, j.status, j.error, j.cost_est_usd, j.lecture_id, l.title,"
-                " l.module_id, m.name AS module FROM jobs j"
-                " JOIN lectures l ON l.id = j.lecture_id JOIN modules m ON m.id = l.module_id"
-                " WHERE j.status IN ('estimated', 'blocked', 'failed') AND NOT EXISTS ("
-                "   SELECT 1 FROM jobs n JOIN lectures nl ON nl.id = n.lecture_id"
+                "SELECT j.id, j.kind, j.status, j.error, j.cost_est_usd, j.lecture_id,"
+                " COALESCE(l.title, pe.title) AS title, m.id AS module_id, m.name AS module FROM jobs j"
+                " LEFT JOIN lectures l ON l.id = j.lecture_id"
+                " LEFT JOIN practice_exams pe ON j.lecture_id IS NULL"
+                "  AND pe.id = json_extract(j.source_ids, '$.probeklausur')"
+                " JOIN modules m ON m.id = COALESCE(l.module_id, j.module_id)"
+                " WHERE j.status IN ('estimated', 'blocked', 'failed') AND (l.id IS NOT NULL OR pe.id IS NOT NULL)"
+                " AND NOT EXISTS ("
+                "   SELECT 1 FROM jobs n LEFT JOIN lectures nl ON nl.id = n.lecture_id"
                 "   WHERE n.kind = j.kind AND n.id > j.id"
-                f"   AND (n.lecture_id = j.lecture_id OR (j.kind IN ({kinds}) AND nl.module_id = l.module_id)))"
+                f"   AND (n.lecture_id = j.lecture_id OR (j.kind IN ({kinds}) AND nl.module_id = l.module_id)"
+                "        OR (j.lecture_id IS NULL AND n.source_ids = j.source_ids)))"
                 " ORDER BY j.status = 'failed' DESC, j.id DESC")]
             running = conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'submitted'").fetchone()["c"]
         return {"jobs": rows, "running": running}
@@ -1192,18 +1210,23 @@ class Service:
         by_lecture: dict[int, list[dict]] = {}
         for h in self.module_hints(module_id):
             by_lecture.setdefault(h["lecture_id"], []).append(h)
+        templates = self.practice_exam_templates(module_id)
         params = exam.build_request(
             model=self.settings.model, effort=self.settings.exam_effort,
             max_tokens=self.settings.exam_max_tokens, module=module,
             lectures=[{"title": l["title"], "notes": l["notes_md"], "segments": json.loads(l["segments_json"]),
                        "hints": hints.for_exam_prompt(by_lecture.get(l["id"], []))}
                       for l in lectures],
+            altklausuren=[practice_exams.exam_summary(practice_exams.template_code(i), t["data"])
+                          for i, t in enumerate(templates)],
         )
-        return self._insert_job(lectures[-1]["id"], "exam", params, [], source_ids=self._exam_sources(lectures))
+        return self._insert_job(lectures[-1]["id"], "exam", params, [],
+                                source_ids=self._exam_sources(lectures, templates))
 
     @staticmethod
-    def _exam_sources(lectures: list[dict]) -> list[list]:
-        return [[l["id"], l["notes_job_id"], l["hints_job_id"]] for l in lectures]
+    def _exam_sources(lectures: list[dict], templates: list[dict]) -> list[list]:
+        return ([[l["id"], l["notes_job_id"], l["hints_job_id"]] for l in lectures]
+                + [["K", t["id"], t["job_id"]] for t in templates])
 
     def ensure_exam_jobs(self) -> None:
         """Erstellt die Klausurvorbereitung neu, sobald neue Notizen fertig sind.
@@ -1215,16 +1238,16 @@ class Service:
         with self.db.connect() as conn:
             modules = [r["id"] for r in conn.execute("SELECT id FROM modules")]
             busy = {r["module_id"] for r in conn.execute(
-                "SELECT DISTINCT l.module_id FROM jobs j JOIN lectures l ON l.id = j.lecture_id"
-                " WHERE (j.kind = 'notes' AND j.status IN ('estimated', 'blocked', 'submitted'))"
-                "    OR (j.kind = 'hints' AND j.status IN ('estimated', 'blocked', 'submitted'))")}
+                "SELECT DISTINCT COALESCE(l.module_id, j.module_id) AS module_id FROM jobs j"
+                " LEFT JOIN lectures l ON l.id = j.lecture_id"
+                " WHERE j.kind IN ('notes', 'hints', 'pexam_read') AND j.status IN ('estimated', 'blocked', 'submitted')")}
         for module_id in modules:
             if module_id in busy:
                 continue
             lectures = self.exam_lectures(module_id)
             if not lectures or any(l["hints_job_id"] is None for l in lectures):
                 continue  # erst die Prüfungshinweise aller Vorlesungen abwarten
-            sources = self._exam_sources(lectures)
+            sources = self._exam_sources(lectures, self.practice_exam_templates(module_id))
             latest = self.latest_exam_job(module_id)
             if latest and json.loads(latest["source_ids"] or "[]") == sources:
                 if latest["status"] == "blocked" and self.settings.auto_submit:
@@ -1250,7 +1273,7 @@ class Service:
             ).fetchone()
             lectures = []
             if done:
-                for lecture_id, *_ in json.loads(done["source_ids"] or "[]"):
+                for lecture_id in exam.source_lecture_ids(json.loads(done["source_ids"] or "[]")):
                     row = conn.execute("SELECT id, title FROM lectures WHERE id = ?", (lecture_id,)).fetchone()
                     lectures.append(dict(row) if row else {"id": None, "title": "(gelöscht)"})
         return {
@@ -1260,6 +1283,189 @@ class Service:
             "lectures": lectures,
             "latest": latest,
         }
+
+    # ---------- Probeklausuren ----------
+
+    PRACTICE_KINDS = ("pexam_read", "pexam_new")
+
+    def practice_exam_path(self, row: dict) -> Path:
+        return self.settings.practice_exam_dir / str(row["module_id"]) / f"{row['sha256'][:12]}_{row['filename']}"
+
+    def add_practice_exam(self, module_id: int, filename: str, tmp_path: Path) -> tuple[int, bool]:
+        """Speichert eine alte Klausur (PDF) und legt den Auftrag zum Einlesen an. Rückgabe: (id, neu angelegt)."""
+        data = tmp_path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT id FROM practice_exams WHERE module_id = ? AND origin = 'original'"
+                               " AND sha256 = ?", (module_id, sha)).fetchone()
+        if row:
+            return row["id"], False
+        try:
+            page_count = len(PdfReader(str(tmp_path)).pages)
+        except Exception as e:
+            raise ValueError(f"„{filename}“ ist kein lesbares PDF.") from e
+        if page_count > practice_exams.MAX_PAGES:
+            raise ValueError(f"„{filename}“ hat {page_count} Seiten – mehr als {practice_exams.MAX_PAGES} "
+                             "kann Claude in einem Auftrag nicht lesen. Bitte nur die Klausur hochladen.")
+        name = Path(filename).name
+        with self.db.connect() as conn:
+            pe_id = conn.execute(
+                "INSERT INTO practice_exams (module_id, origin, title, filename, sha256, page_count, created_at)"
+                " VALUES (?, 'original', ?, ?, ?, ?, ?)",
+                (module_id, Path(name).stem, name, sha, page_count, now())).lastrowid
+        dest = self.practice_exam_path({"module_id": module_id, "sha256": sha, "filename": name})
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(tmp_path, dest)
+        try:
+            self.create_practice_read_job(pe_id)
+        except anthropic.APIError as e:
+            # Datei bleibt gespeichert; „Neu einlesen“ in der Weboberfläche startet den Auftrag später.
+            log.error("Probeklausur %s: Einlesen nicht angelegt: %s", pe_id, api_error_text(e))
+        return pe_id, True
+
+    def _practice_row(self, pe_id: int) -> dict:
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT p.*, m.name AS module FROM practice_exams p JOIN modules m"
+                               " ON m.id = p.module_id WHERE p.id = ?", (pe_id,)).fetchone()
+        if not row:
+            raise ValueError("Probeklausur nicht gefunden.")
+        return dict(row)
+
+    def create_practice_read_job(self, pe_id: int) -> int:
+        row = self._practice_row(pe_id)
+        params = practice_exams.build_read_request(
+            model=self.settings.model, effort=self.settings.practice_exam_effort,
+            max_tokens=self.settings.practice_exam_read_max_tokens, module=row["module"],
+            filename=row["filename"], pdf_bytes=self.practice_exam_path(row).read_bytes())
+        return self._insert_job(None, "pexam_read", params, [], source_ids={"probeklausur": pe_id},
+                                module_id=row["module_id"])
+
+    def _practice_jobs(self, pe_id: int, done: bool = False) -> dict | None:
+        with self.db.connect() as conn:
+            # Ohne request_json: beim Einlesen steckt darin das ganze PDF.
+            row = conn.execute(
+                "SELECT id, kind, status, error, cost_est_usd, notes_md, warnings_json, source_ids, updated_at"
+                " FROM jobs WHERE kind IN ('pexam_read', 'pexam_new')"
+                " AND json_extract(source_ids, '$.probeklausur') = ?"
+                + (" AND status = 'done'" if done else "") + " ORDER BY id DESC LIMIT 1", (pe_id,)).fetchone()
+        return dict(row) if row else None
+
+    def practice_exam_templates(self, module_id: int) -> list[dict]:
+        """Fertig eingelesene alte Klausuren des Moduls (Kürzel K1, K2, … in dieser Reihenfolge)."""
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, title FROM practice_exams WHERE module_id = ? AND origin = 'original'"
+                " AND data_json IS NOT NULL ORDER BY id", (module_id,))]
+        out = []
+        for r in rows:
+            job = self._practice_jobs(r["id"], done=True)
+            with self.db.connect() as conn:
+                data = conn.execute("SELECT data_json FROM practice_exams WHERE id = ?", (r["id"],)).fetchone()[0]
+            out.append({**r, "data": json.loads(data), "job_id": job["id"] if job else None})
+        return out
+
+    def create_new_practice_exam(self, module_id: int, wish: str = "") -> int:
+        """Neue Probeklausur auf Abruf: legt sie an und startet den Auftrag. Rückgabe: ID der Probeklausur."""
+        with self.db.connect() as conn:
+            module = conn.execute("SELECT name FROM modules WHERE id = ?", (module_id,)).fetchone()
+            if not module:
+                raise ValueError("Modul nicht gefunden.")
+            titles = {r["title"] for r in conn.execute(
+                "SELECT title FROM practice_exams WHERE module_id = ? AND origin = 'erstellt'", (module_id,))}
+        templates = self.practice_exam_templates(module_id)
+        lectures = self.exam_lectures(module_id)
+        if not templates and not lectures:
+            raise ValueError("Für eine Probeklausur braucht es eine eingelesene alte Klausur oder fertige Notizen.")
+        by_lecture: dict[int, list[dict]] = {}
+        for h in self.module_hints(module_id):
+            by_lecture.setdefault(h["lecture_id"], []).append(h)
+        previous = [p for p in self.module_practice_exams(module_id)
+                    if p["origin"] == "erstellt" and p["markdown"]]
+        number = len(titles) + 1
+        while practice_exams.new_title(number) in titles:
+            number += 1
+        title = practice_exams.new_title(number)
+        params = practice_exams.build_new_request(
+            model=self.settings.model, effort=self.settings.practice_exam_effort,
+            max_tokens=self.settings.practice_exam_new_max_tokens, module=module["name"],
+            templates=[t["data"] for t in templates],
+            lectures=[{"title": l["title"], "notes": l["notes_md"],
+                       "hints": hints.for_exam_prompt(by_lecture.get(l["id"], []))} for l in lectures],
+            previous=previous, wish=wish)
+        with self.db.connect() as conn:
+            pe_id = conn.execute(
+                "INSERT INTO practice_exams (module_id, origin, title, wish, created_at)"
+                " VALUES (?, 'erstellt', ?, ?, ?)", (module_id, title, wish.strip() or None, now())).lastrowid
+        try:
+            self._insert_job(None, "pexam_new", params, [], module_id=module_id, source_ids={
+                "probeklausur": pe_id, "vorlesungen": [l["id"] for l in lectures],
+                "vorlagen": [t["id"] for t in templates]})
+        except anthropic.APIError:
+            with self.db.connect() as conn:
+                conn.execute("DELETE FROM practice_exams WHERE id = ?", (pe_id,))
+            raise
+        return pe_id
+
+    def _store_practice_exam(self, job: dict, text: str) -> None:
+        sources = json.loads(job["source_ids"] or "{}")
+        try:
+            row = self._practice_row(sources["probeklausur"])
+        except ValueError:  # inzwischen gelöscht – Ergebnis trotzdem am Job ablegen
+            self._set(job["id"], status="done", notes_md=text, warnings_json="[]", error=None)
+            return
+        if job["kind"] == "pexam_read":
+            data = practice_exams.clean(json.loads(text))
+            with self.db.connect() as conn:
+                conn.execute("UPDATE practice_exams SET title = ?, data_json = ? WHERE id = ?",
+                             (data["titel"] or row["title"], json.dumps(data, ensure_ascii=False), row["id"]))
+            self._set(job["id"], status="done", notes_md=practice_exams.read_markdown(data),
+                      warnings_json=json.dumps(practice_exams.read_warnings(data)), error=None)
+            log.info("Probeklausur %s eingelesen: %d Aufgaben", row["id"], len(data["aufgaben"]))
+        else:
+            markdown = practice_exams.set_title(text, row["title"], row["module"])
+            with self.db.connect() as conn:
+                lectures = [dict(conn.execute("SELECT title, duration_sec FROM lectures WHERE id = ?",
+                                              (lecture_id,)).fetchone() or {"title": "?", "duration_sec": 0})
+                            for lecture_id in sources.get("vorlesungen", [])]
+            self._set(job["id"], status="done", notes_md=markdown,
+                      warnings_json=json.dumps(practice_exams.new_warnings(markdown, lectures)), error=None)
+            log.info("%s für Modul %s fertig", row["title"], row["module"])
+        for callback in self.on_practice_exam_done:
+            try:
+                callback(row, job)
+            except Exception:
+                log.exception("Rückruf nach fertiger Probeklausur fehlgeschlagen")
+
+    def module_practice_exams(self, module_id: int) -> list[dict]:
+        """Alle Probeklausuren des Moduls (neueste zuerst) mit Status des neuesten Auftrags und fertigem Inhalt."""
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM practice_exams WHERE module_id = ? ORDER BY id DESC", (module_id,))]
+        for r in rows:
+            r["latest"] = self._practice_jobs(r["id"])
+            done = self._practice_jobs(r["id"], done=True)
+            r["markdown"] = done["notes_md"] if done else None
+            r["warnings"] = json.loads(done["warnings_json"] or "[]") if done else []
+            r["updated_at"] = done["updated_at"] if done else None
+            r["data"] = json.loads(r["data_json"]) if r["data_json"] else None
+            r["lecture_ids"] = json.loads(done["source_ids"] or "{}").get("vorlesungen", []) if done else []
+        return rows
+
+    def practice_exam(self, pe_id: int) -> dict:
+        row = self._practice_row(pe_id)
+        return next(r for r in self.module_practice_exams(row["module_id"]) if r["id"] == pe_id) | {
+            "module": row["module"]}
+
+    def delete_practice_exam(self, pe_id: int) -> None:
+        row = self._practice_row(pe_id)
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM practice_exams WHERE id = ?", (pe_id,))
+            # Noch nicht abgeschickte Aufträge braucht es nicht mehr.
+            conn.execute("UPDATE jobs SET status = 'failed', error = 'Probeklausur gelöscht.'"
+                             " WHERE kind IN ('pexam_read', 'pexam_new') AND status IN ('estimated', 'blocked')"
+                             " AND json_extract(source_ids, '$.probeklausur') = ?", (pe_id,))
+        if row["origin"] == "original":
+            self.practice_exam_path(row).unlink(missing_ok=True)
 
     def submit_job(self, job_id: int) -> None:
         # Budgetprüfung und Abschicken nicht parallel, sonst könnten zwei Jobs dasselbe Restbudget nutzen.
@@ -1386,12 +1592,23 @@ class Service:
             except (json.JSONDecodeError, AttributeError) as e:
                 self._set(job["id"], status="failed", error=f"Antwort nicht lesbar: {e}")
             return
+        if job["kind"] in ("pexam_read", "pexam_new"):
+            if msg.stop_reason == "max_tokens":
+                if not retry_id:
+                    self._set(job["id"], status="failed", error="Probeklausur beim Token-Deckel abgeschnitten "
+                              "(PROBEKLAUSUR_EINLESEN_MAX_TOKENS bzw. PROBEKLAUSUR_NEU_MAX_TOKENS erhöhen).")
+                return
+            try:
+                self._store_practice_exam(job, text)
+            except (json.JSONDecodeError, AttributeError, TypeError, KeyError) as e:
+                self._set(job["id"], status="failed", error=f"Antwort nicht lesbar: {e}")
+            return
         if job["kind"] == "exam":
             sources = json.loads(job["source_ids"] or "[]")
             with self.db.connect() as conn:
                 lectures = [dict(conn.execute("SELECT title, duration_sec FROM lectures WHERE id = ?",
                                               (lecture_id,)).fetchone() or {"title": "?", "duration_sec": 0})
-                            for lecture_id, *_ in sources]
+                            for lecture_id in exam.source_lecture_ids(sources)]
             warnings = exam.validate(text, lectures)
             if msg.stop_reason == "max_tokens":
                 warnings.insert(0, "Antwort wurde beim Token-Deckel abgeschnitten – wird automatisch mit höherem Deckel "
@@ -1420,7 +1637,7 @@ class Service:
 
     # Bei diesen Arten wird eine am Token-Deckel abgeschnittene Antwort automatisch mit doppeltem Deckel
     # wiederholt. Notizen nicht: eine neue Fassung zöge Glossar, Karten und Hinweise mit sich.
-    RETRY_KINDS = ("glossary", "hints", "cards", "cardcheck", "conceptmap", "exam")
+    RETRY_KINDS = ("glossary", "hints", "cards", "cardcheck", "conceptmap", "exam", "pexam_read", "pexam_new")
 
     def _retry_truncated(self, job: dict) -> int | None:
         """Neuer Versuch desselben Auftrags mit doppeltem Deckel (bis zur Modellgrenze).
@@ -1438,7 +1655,8 @@ class Service:
         try:
             retry_id = self._insert_job(job["lecture_id"], job["kind"], params, json.loads(job["pages_json"]),
                                         source_job_id=job["source_job_id"],
-                                        source_ids=json.loads(job["source_ids"]) if job["source_ids"] else None)
+                                        source_ids=json.loads(job["source_ids"]) if job["source_ids"] else None,
+                                        module_id=job.get("module_id"))
         except anthropic.APIError as e:
             log.error("Wiederholung von Job %s nicht angelegt: %s", job["id"], api_error_text(e))
             return None

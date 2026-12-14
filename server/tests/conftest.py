@@ -37,7 +37,10 @@ class FakeBatches:
         is_cardcheck = "räumst die Lernkarten" in system
         is_cards = "Wiederholung in wachsenden Abständen" in system
         is_conceptmap = "Concept Map" in system
-        text = (self.parent.cardcheck_answer(request["params"]) if is_cardcheck
+        is_pexam_read = "Du liest eine alte Klausur" in system
+        is_pexam_new = "neue Probeklausur zu einem Modul" in system
+        text = (self.parent.pexam_read_json if is_pexam_read else self.parent.pexam_new_md if is_pexam_new
+                else self.parent.cardcheck_answer(request["params"]) if is_cardcheck
                 else self.parent.conceptmap_json if is_conceptmap else self.parent.cards_json if is_cards
                 else self.parent.hints_json if is_hints else self.parent.glossary_json if is_glossary
                 else self.parent.exam_md if is_exam else self.parent.notes)
@@ -99,6 +102,26 @@ class FakeClient:
                 {"von": "Eigenwert", "nach": "Eigenwert", "art": "verwandt", "beschriftung": "Schleife"},
                 {"von": "Eigenwert", "nach": "Erfunden", "art": "teil", "beschriftung": "unbekannt"},
             ]})
+        self.pexam_read_json = json.dumps({
+            "titel": "Klausur WS 2023/24", "bearbeitungszeit_min": 90, "gesamtpunkte": 20,
+            "hilfsmittel": "ein handbeschriebenes A4-Blatt", "hinweise": "Begründen Sie alle Antworten.",
+            "aufgaben": [
+                {"nr": "1", "titel": "Eigenwerte", "thema": "Eigenwerte", "typ": "Rechenaufgabe", "punkte": 12,
+                 "aufgabe": "Berechnen Sie die Eigenwerte von $A = \\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}$.",
+                 "loesung_aus_vorlage": False, "loesung": "$\\lambda_1 = 1$, $\\lambda_2 = 3$."},
+                {"nr": "2", "titel": "Begriffe", "thema": "Diagonalisierbarkeit", "typ": "Verständnisfrage",
+                 "punkte": 6, "aufgabe": "Erläutern Sie, wann eine Matrix diagonalisierbar ist.",
+                 "loesung_aus_vorlage": True, "loesung": "Wenn es eine Basis aus Eigenvektoren gibt."},
+                {"nr": "3", "titel": "Leer", "thema": "", "typ": "", "punkte": 0, "aufgabe": "  ",
+                 "loesung_aus_vorlage": False, "loesung": ""},
+            ],
+            "stil": "Kurze Aufgaben, „Berechnen Sie …“, „Erläutern Sie …“."})
+        self.pexam_new_md = ("# Probeklausur – Lineare Algebra\n\n"
+                             "*Bearbeitungszeit: 60 Minuten · Gesamtpunkte: 20 · Hilfsmittel: keine*\n\n"
+                             "## Aufgabe 1: Eigenwerte (12 Punkte)\n\nBerechnen Sie die Eigenwerte von diag(4, 5).\n\n"
+                             "> [!solution]- Musterlösung und Bewertung\n> 4 und 5.\n>\n"
+                             "> **Quellen:** [V1 00:00:40], angelehnt an K1 Aufgabe 1\n\n"
+                             "## Aufgabe 2: Begriffe (8 Punkte)\n\nWas ist ein Eigenvektor? [V1 09:00:00]\n")
         self.counted = []
         self.messages = SimpleNamespace(count_tokens=self._count, batches=FakeBatches(self), create=self._create)
         self.created = []  # Sofort-Aufrufe (Antwortprüfung)
@@ -138,7 +161,10 @@ class FakeClient:
 
     def _count(self, **params):
         self.counted.append(params)
-        text = params["system"] + params["messages"][0]["content"]
+        content = params["messages"][0]["content"]
+        if isinstance(content, list):  # Dokument (PDF) + Text: PDF grob mit 1500 Tokens je Seite
+            content = "".join(b.get("text", "x" * 4500) for b in content)
+        text = params["system"] + content
         return SimpleNamespace(input_tokens=len(text) // 3)
 
 

@@ -1,0 +1,27 @@
+{# Korrektur einer Aufgabe. Erwartet attempt_id, task, r (Ergebnis von practice_exams.parse_grade). #}
+{% set labels = {"richtig": "Richtig", "teilweise": "Teilweise richtig", "falsch": "Noch nicht richtig",
+                 "leer": "Keine Antwort", "unleserlich": "Nicht lesbar"} %}
+<div class="pe-result r-{{ r.bewertung }}" data-result-box>
+  <div class="pe-score"><strong data-score>{{ r.punkte|pts }} / {{ r.max_punkte|pts }} Punkte</strong>
+    · <span data-grade>{{ labels.get(r.bewertung, r.bewertung) }}</span>
+    {%- if r.angepasst %} <span class="muted">(nach Besprechung angepasst)</span>{% endif %}</div>
+  {% if r.teilaufgaben %}
+  <table class="pe-parts">
+    {% for t in r.teilaufgaben %}<tr><td>{{ t.teil }}</td><td class="num">{{ t.punkte|pts }}/{{ t.max_punkte|pts }}</td>
+      <td>{{ t.kommentar|inline_md|safe }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  <div class="pe-feedback">{{ r.rueckmeldung|notes_html|safe }}</div>
+  {% if r.erster_fehler %}<p><strong>Erster Fehler:</strong> {{ r.erster_fehler|inline_md|safe }}</p>{% endif %}
+  {% if r.fehlt %}<p style="margin-bottom:2px"><strong>Fehlt:</strong></p>
+  <ul>{% for f in r.fehlt %}<li>{{ f|inline_md|safe }}</li>{% endfor %}</ul>{% endif %}
+  {% if r.gelesen %}<p class="muted"><strong>Gelesen:</strong> {{ r.gelesen|inline_md|safe }}</p>{% endif %}
+  {% if r.musterloesung_hinweis %}<p class="muted"><strong>Zur Musterlösung:</strong> {{ r.musterloesung_hinweis|inline_md|safe }}</p>{% endif %}
+  {% if r.bewertung != "leer" %}
+  <div class="pe-chat" data-chat data-url="{{ request.state.base }}/versuche/{{ attempt_id }}/aufgaben/{{ task.index }}/besprechen"></div>
+  {% if not demo %}
+  <div class="pe-ask"><textarea data-ask rows="1" placeholder="Nachhaken oder widersprechen …"></textarea>
+    <button type="button" class="secondary" data-ask-send>Senden</button></div>
+  {% endif %}
+  {% endif %}
+</div>

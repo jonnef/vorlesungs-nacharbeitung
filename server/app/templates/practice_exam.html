@@ -3,13 +3,43 @@
 {% block content %}
 {% set tab = "probeklausuren" %}{% include "_module_nav.html" %}
 <style>
-  .exam-timer { position:sticky; top:8px; z-index:5; display:flex; align-items:center; gap:12px; justify-content:space-between; }
+  .exam-timer { position:sticky; top:8px; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; justify-content:space-between; }
   .exam-timer .clock { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
   .exam-timer.over { border-color:#d33; }
   .exam-timer.over .clock { color:#d33; }
+  .pe-answer { border:1px solid var(--line); border-radius:12px; padding:12px; margin:12px 0; background:var(--bg); }
+  .pe-answer-head { margin-bottom:6px; }
+  .pe-answer textarea, .pe-ask textarea { width:100%; box-sizing:border-box; font:inherit; padding:8px 10px; border-radius:8px;
+    border:1px solid var(--line); background:var(--card); color:var(--fg); resize:vertical; }
+  .pe-given { white-space:pre-wrap; padding:8px 10px; border-radius:8px; background:var(--card); border:1px solid var(--line); }
+  .pe-photos { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 0; }
+  .pe-photos:empty { display:none; }
+  .pe-photos figure { position:relative; margin:0; }
+  .pe-photos img { display:block; height:96px; border-radius:6px; border:1px solid var(--line); }
+  .pe-remove { position:absolute; top:2px; right:2px; padding:0 7px; font-size:16px; line-height:22px; border-radius:11px; }
+  .pe-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
+  .photo-btn { display:inline-block; padding:6px 14px; border-radius:8px; border:1px solid var(--accent); color:var(--accent); cursor:pointer; }
+  .pe-result { margin-top:10px; padding:10px 12px; border-radius:10px; border-left:4px solid var(--line); background:var(--card); }
+  .pe-result.r-richtig { border-left-color:#2e7d32; }
+  .pe-result.r-teilweise { border-left-color:#e0a800; }
+  .pe-result.r-falsch, .pe-result.r-leer, .pe-result.r-unleserlich { border-left-color:#d33; }
+  .stale .pe-result { opacity:.6; }
+  .stale::before { content:"Antwort seitdem geändert – wird beim Abgeben neu korrigiert (oder „Jetzt prüfen“)."; display:block;
+    font-size:13px; color:var(--muted); margin-top:8px; }
+  .pe-parts { font-size:14px; margin:6px 0; }
+  .pe-parts td { padding:2px 8px 2px 0; vertical-align:top; }
+  .pe-parts .num { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pe-chat .msg { margin:6px 0; padding:6px 10px; border-radius:8px; }
+  .pe-chat .me { background:var(--bg); border:1px solid var(--line); white-space:pre-wrap; }
+  .pe-chat .claude { background:var(--bg); }
+  .pe-ask { display:flex; gap:8px; align-items:flex-end; margin-top:6px; }
+  .pe-ask button { flex:none; white-space:nowrap; }
+  .pe-summary td { padding:3px 10px 3px 0; }
+  .pe-summary .num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
 </style>
 {% set labels = {"estimated": "wartet auf Freigabe", "blocked": "Budget reicht nicht", "submitted": "in Arbeit",
                  "done": "fertig", "failed": "Fehler"} %}
+{% set submitted = attempt and attempt.status == "abgegeben" %}
 <div class="crumb"><a href="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren">Probeklausuren</a> ›</div>
 
 <div class="card">
@@ -49,50 +79,257 @@
 </div>
 {% endif %}
 
+{% if attempts %}
+<div class="card">
+  <strong>Deine Versuche</strong>
+  <ul class="plain" style="margin:6px 0 0">
+    {% for a in attempts|reverse %}
+    <li>{% if attempt and attempt.id == a.id %}<strong>{% endif %}<a href="{{ request.state.base }}/probeklausuren/{{ pe.id }}?versuch={{ a.id }}">
+      {{ (a.submitted_at or a.created_at)[8:10] }}.{{ (a.submitted_at or a.created_at)[5:7] }}.: {{ a.points|pts }} / {{ a.max_points|pts }} Punkte ({{ a.percent }} %)</a>
+      {%- if attempt and attempt.id == a.id %}</strong>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if submitted %}
+<div class="card">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline">
+    <span style="font-size:22px"><strong>{{ attempt.points|pts }} / {{ attempt.max_points|pts }} Punkte</strong>
+      <span class="muted">· {{ attempt.percent }} % · abgegeben {{ attempt.submitted_at[8:10] }}.{{ attempt.submitted_at[5:7] }}.</span></span>
+    <span><form class="inline" method="get" action="{{ request.state.base }}/probeklausuren/{{ pe.id }}"><button>Neuer Versuch</button></form>
+    {% if not demo %}<form class="inline" method="post" action="{{ request.state.base }}/versuche/{{ attempt.id }}/loeschen"
+      onsubmit="return confirm('Diesen Versuch löschen?')"><button class="secondary">Versuch löschen</button></form>{% endif %}</span>
+  </div>
+  <table class="pe-summary" style="margin-top:8px">
+    {% for t in attempt.tasks %}{% set r = attempt.answers[t.index].result %}
+    <tr><td>{{ t.heading }}</td><td class="num">{{ (r.punkte if r else 0)|pts }} / {{ t.points|pts if t.points else 10 }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted" style="margin-bottom:0">Die Aufgaben mit wenig Punkten übt die nächste neue Probeklausur gezielt.
+    Unter jeder Aufgabe kannst du nachhaken oder widersprechen.</p>
+</div>
+{% endif %}
+
 {% if html %}
-<div class="card exam-timer" id="timer" data-minutes="{{ minutes or 0 }}" data-key="probeklausur-start-{{ pe.id }}-{{ pe.updated_at }}">
+{% if not submitted %}
+<div class="card exam-timer" id="timer">
   <span><span class="clock" data-clock>{% if minutes %}{{ minutes }}:00{% else %}0:00{% endif %}</span>
     <span class="muted" data-label>{% if minutes %}Bearbeitungszeit {{ minutes }} Minuten{% else %}Stoppuhr{% endif %}</span></span>
+  {% if not demo %}
   <span><button type="button" data-start>Klausur starten</button>
-    <button type="button" class="secondary" data-stop hidden>Beenden</button></span>
+    <button type="button" data-submit>Abgeben</button></span>
+  <div class="muted" data-submit-status style="flex-basis:100%;font-size:14px{% if not (attempt and attempt.error) %};display:none{% endif %}">
+    {%- if attempt and attempt.error %}<span class="err">{{ attempt.error }}</span>{% endif %}</div>
+  {% endif %}
 </div>
+{% endif %}
 <div class="notes-tools"><button type="button" class="secondary" data-open>Alle Lösungen aufklappen</button>
   <button type="button" class="secondary" data-close>Alle zuklappen</button></div>
-<article class="card notes exam">{{ html|safe }}</article>
+<article class="card notes exam" id="exam" data-pe="{{ pe.id }}" data-attempt="{{ attempt.id if attempt else '' }}"
+  data-status="{{ attempt.status if attempt else '' }}" data-minutes="{{ minutes or 0 }}"
+  data-timer-start="{{ attempt.timer_start if attempt and attempt.timer_start else '' }}"
+  data-timer-min="{{ attempt.timer_min if attempt and attempt.timer_min is not none else '' }}">{{ html|safe }}</article>
 {% set module_id = module.id %}{% include "_notes_assets.html" %}
 <script>
-  // Klausur unter Zeitdruck üben: Countdown (bzw. Stoppuhr ohne bekannte Bearbeitungszeit), Start im Browser
-  // gemerkt, damit ein Neuladen der Seite die Zeit nicht zurücksetzt. Beim Start werden alle Lösungen zugeklappt.
-  (function () {
-    var box = document.getElementById("timer"), clock = box.querySelector("[data-clock]");
-    var label = box.querySelector("[data-label]"), start = box.querySelector("[data-start]");
-    var stop = box.querySelector("[data-stop]"), minutes = +box.dataset.minutes, key = box.dataset.key, tick = null;
-    function fmt(sec) { sec = Math.abs(Math.round(sec)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
-      return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); }
-    function show() {
-      var t0 = +localStorage.getItem(key); if (!t0) return;
-      var gone = (Date.now() - t0) / 1000;
-      if (!minutes) { clock.textContent = fmt(gone); return; }
-      var left = minutes * 60 - gone;
-      clock.textContent = (left < 0 ? "+" : "") + fmt(left);
-      box.classList.toggle("over", left < 0);
-      label.textContent = left < 0 ? "Zeit ist um – jetzt die Lösungen vergleichen" : "verbleibend";
-    }
-    function running(on) {
-      start.hidden = on; stop.hidden = !on;
-      clearInterval(tick); if (on) { show(); tick = setInterval(show, 1000); }
-    }
-    start.addEventListener("click", function () {
-      try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
-      document.querySelectorAll(".exam details.callout").forEach(function (d) { d.open = false; });
-      running(true);
+(function () {
+  var exam = document.getElementById("exam"), base = {{ request.state.base|tojson }};
+  var attemptId = exam.dataset.attempt, peId = exam.dataset.pe, pending = {};
+  var timer = document.getElementById("timer");
+  var GRADES = {richtig: "Richtig", teilweise: "Teilweise richtig", falsch: "Noch nicht richtig", leer: "Keine Antwort",
+                unleserlich: "Nicht lesbar"};
+
+  function math(el) {
+    if (!window.katex) return;
+    el.querySelectorAll(".math").forEach(function (m) {
+      try { katex.render(m.textContent, m, {displayMode: m.classList.contains("block"), throwOnError: false}); } catch (e) {}
     });
-    stop.addEventListener("click", function () {
-      show(); try { localStorage.removeItem(key); } catch (e) {}
-      running(false); label.textContent = "beendet – zum Vergleichen die Lösungen aufklappen";
+  }
+  function post(url, body) {
+    return fetch(base + url, {method: "POST", headers: {"Content-Type": "application/json"},
+                              body: JSON.stringify(body || {})}).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(data.fehler || data.detail || ("Fehler " + r.status));
+        return data;
+      });
     });
-    if (localStorage.getItem(key)) running(true);
-  })();
+  }
+  // Ein Versuch entsteht mit der ersten Eingabe bzw. mit „Klausur starten“.
+  var attemptReady = null;
+  function ensureAttempt(withTimer) {
+    if (attemptId && !withTimer) return Promise.resolve(attemptId);
+    if (attemptReady && !withTimer) return attemptReady;
+    attemptReady = post("/probeklausuren/" + peId + "/versuch", {timer: !!withTimer}).then(function (a) {
+      attemptId = String(a.id);
+      if (a.timer_start) { exam.dataset.timerStart = a.timer_start; exam.dataset.timerMin = a.timer_min; startClock(); }
+      return attemptId;
+    });
+    return attemptReady;
+  }
+
+  // ---------- Zeit ----------
+  var tick = null;
+  function startClock() {
+    if (!timer) return;
+    timer.querySelector("[data-start]").hidden = true;
+    clearInterval(tick); show(); tick = setInterval(show, 1000);
+  }
+  function fmt(sec) { sec = Math.abs(Math.round(sec)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); }
+  function show() {
+    var t0 = Date.parse(exam.dataset.timerStart), minutes = +exam.dataset.timerMin;  // ISO mit +00:00
+    if (!t0) return;
+    var gone = (Date.now() - t0) / 1000, clock = timer.querySelector("[data-clock]"), label = timer.querySelector("[data-label]");
+    if (!minutes) { clock.textContent = fmt(gone); label.textContent = "Bearbeitungszeit"; return; }
+    var left = minutes * 60 - gone;
+    clock.textContent = (left < 0 ? "+" : "") + fmt(left);
+    timer.classList.toggle("over", left < 0);
+    label.textContent = left < 0 ? "Zeit ist um – jetzt abgeben" : "verbleibend";
+  }
+  if (timer && timer.querySelector("[data-start]")) {
+    timer.querySelector("[data-start]").addEventListener("click", function () {
+      exam.querySelectorAll("details.callout").forEach(function (d) { d.open = false; });
+      ensureAttempt(true).catch(function (e) { alert(e.message); });
+    });
+  }
+  if (exam.dataset.timerStart) startClock();
+
+  // ---------- Antworten ----------
+  function saveNow(box) {
+    var i = box.dataset.task, field = box.querySelector("[data-text]");
+    if (!field) return Promise.resolve();
+    clearTimeout(pending[i] && pending[i].t);
+    var saved = box.querySelector("[data-saved]");
+    var p = ensureAttempt().then(function () {
+      return post("/versuche/" + attemptId + "/aufgaben/" + i + "/antwort", {text: field.value});
+    }).then(function () { saved.textContent = "· gespeichert"; },
+            function (e) { saved.textContent = "· nicht gespeichert: " + e.message; });
+    pending[i] = {p: p};
+    return p;
+  }
+  function flush() {
+    return Promise.all(Array.prototype.map.call(exam.querySelectorAll(".pe-answer"), function (box) {
+      var i = box.dataset.task;
+      return pending[i] && pending[i].t ? saveNow(box) : (pending[i] && pending[i].p) || Promise.resolve();
+    }));
+  }
+  function markStale(box) {
+    var res = box.querySelector("[data-result]");
+    if (res.querySelector("[data-result-box]")) res.classList.add("stale");
+  }
+
+  exam.querySelectorAll(".pe-answer").forEach(function (box) {
+    var i = box.dataset.task, status = box.querySelector("[data-status]");
+    var field = box.querySelector("[data-text]");
+    if (field) field.addEventListener("input", function () {
+      box.querySelector("[data-saved]").textContent = "";
+      markStale(box);
+      clearTimeout(pending[i] && pending[i].t);
+      pending[i] = {t: setTimeout(function () { saveNow(box); }, 800)};
+    });
+
+    var photoInput = box.querySelector("[data-photo]");
+    if (photoInput) photoInput.addEventListener("change", function () {
+      Array.prototype.forEach.call(photoInput.files, function (file) {
+        status.textContent = "Foto wird hochgeladen …";
+        var img = new Image(), reader = new FileReader();
+        reader.onload = function () { img.src = reader.result; };
+        img.onload = function () {
+          // im Browser verkleinern: schneller hochgeladen, und auch iPhone-Fotos (HEIC) kommen als JPEG an
+          var max = 1568, scale = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas");
+          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          var data = c.toDataURL("image/jpeg", 0.85);
+          ensureAttempt().then(function () {
+            return post("/versuche/" + attemptId + "/aufgaben/" + i + "/fotos", {image: data});
+          }).then(function (r) {
+            var fig = document.createElement("figure");
+            fig.dataset.name = r.name;
+            fig.innerHTML = '<a href="' + r.url + '" target="_blank"><img alt="Foto deiner Lösung" src="' + r.url + '"></a>'
+              + '<button type="button" class="pe-remove" data-remove aria-label="Foto entfernen">×</button>';
+            box.querySelector("[data-photos]").appendChild(fig);
+            status.textContent = ""; markStale(box);
+          }, function (e) { status.textContent = e.message; });
+        };
+        img.onerror = function () { status.textContent = "Das Foto ließ sich nicht öffnen."; };
+        reader.readAsDataURL(file);
+      });
+      photoInput.value = "";
+    });
+    box.querySelector("[data-photos]").addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-remove]");
+      if (!btn) return;
+      var fig = btn.closest("figure");
+      post("/versuche/" + attemptId + "/aufgaben/" + i + "/fotos/" + fig.dataset.name + "/loeschen").then(function () {
+        fig.remove(); markStale(box);
+      }, function (e) { status.textContent = e.message; });
+    });
+
+    var check = box.querySelector("[data-check]");
+    if (check) check.addEventListener("click", function () {
+      check.disabled = true; status.textContent = "Claude korrigiert …";
+      flush().then(ensureAttempt).then(function () {
+        return post("/versuche/" + attemptId + "/aufgaben/" + i + "/pruefen");
+      }).then(function (r) {
+        var res = box.querySelector("[data-result]");
+        res.classList.remove("stale"); res.innerHTML = r.html; math(res); setupChat(res);
+        status.textContent = "";
+      }, function (e) { status.textContent = e.message; }).then(function () { check.disabled = false; });
+    });
+    setupChat(box.querySelector("[data-result]"));
+  });
+
+  // ---------- Nachhaken ----------
+  function setupChat(res) {
+    var chat = res.querySelector("[data-chat]"), ask = res.querySelector("[data-ask]"), send = res.querySelector("[data-ask-send]");
+    if (!chat || !ask) return;
+    var history = [];
+    function bubble(cls, html) { var d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = html; chat.appendChild(d); return d; }
+    send.addEventListener("click", function () {
+      var text = ask.value.trim();
+      if (!text) return;
+      history.push({role: "user", text: text});
+      bubble("me", "").textContent = text;
+      ask.value = ""; send.disabled = true;
+      var wait = bubble("claude muted", "…");
+      post(chat.dataset.url.slice(base.length), {messages: history}).then(function (r) {
+        history.push({role: "assistant", text: r.antwort});
+        wait.className = "msg claude"; wait.innerHTML = r.antwort_html; math(wait);
+        if (r.geaendert) {
+          res.querySelector("[data-score]").textContent = String(r.punkte).replace(".", ",") + " / "
+            + String(r.max_punkte).replace(".", ",") + " Punkte (angepasst)";
+          res.querySelector("[data-grade]").textContent = GRADES[r.bewertung] || r.bewertung;
+        }
+      }, function (e) { history.pop(); wait.className = "msg err"; wait.textContent = e.message; })
+        .then(function () { send.disabled = false; });
+    });
+  }
+
+  // ---------- Abgeben ----------
+  var submitBtn = timer && timer.querySelector("[data-submit]"), submitStatus = timer && timer.querySelector("[data-submit-status]");
+  function poll() {
+    fetch(base + "/versuche/" + attemptId + "/status").then(function (r) { return r.json(); }).then(function (s) {
+      if (s.status === "abgegeben") { location.href = base + "/probeklausuren/" + peId + "?versuch=" + attemptId; return; }
+      if (s.status === "fehler") {
+        submitStatus.innerHTML = ""; var e = document.createElement("span"); e.className = "err"; e.textContent = s.fehler;
+        submitStatus.appendChild(e); submitBtn.disabled = false; return;
+      }
+      submitStatus.textContent = "Claude korrigiert … " + s.korrigiert + " von " + s.aufgaben + " Aufgaben fertig";
+      setTimeout(poll, 2000);
+    }, function () { setTimeout(poll, 4000); });
+  }
+  if (submitBtn) submitBtn.addEventListener("click", function () {
+    var empty = Array.prototype.filter.call(exam.querySelectorAll(".pe-answer"), function (box) {
+      var f = box.querySelector("[data-text]");
+      return !(f && f.value.trim()) && !box.querySelector("[data-photos] figure");
+    }).length;
+    if (!confirm(empty ? empty + " Aufgabe(n) ohne Antwort. Trotzdem abgeben?" : "Jetzt abgeben und korrigieren lassen?")) return;
+    submitBtn.disabled = true; submitStatus.style.display = ""; submitStatus.textContent = "Wird abgegeben …";
+    flush().then(ensureAttempt).then(function () { return post("/versuche/" + attemptId + "/abgeben"); })
+      .then(poll, function (e) { submitStatus.textContent = e.message; submitBtn.disabled = false; });
+  });
+  if (exam.dataset.status === "korrektur" && submitBtn) { submitBtn.disabled = true; submitStatus.style.display = ""; poll(); }
+})();
 </script>
 {% elif not (pe.latest and pe.latest.status in ("estimated", "blocked", "submitted", "failed")) %}
 <p class="muted">Noch kein Inhalt.</p>

@@ -233,6 +233,8 @@ def _create_job(lecture_id: int) -> int:
 templates.env.filters["inline_md"] = render_inline
 templates.env.filters["fromjson"] = lambda s: json.loads(s or "[]")
 templates.env.filters["task_count"] = lambda md: len(practice_exams.task_headings(md))
+templates.env.filters["pts"] = lambda x: practice_exams._num(x) or "0"
+templates.env.filters["notes_html"] = render_notes
 
 
 def _glossary_markdown(module: dict) -> str:
@@ -594,7 +596,11 @@ def exam_regenerate(request: Request, module_id: int):
 def practice_exams_page(request: Request, module_id: int):
     module = _get("SELECT * FROM modules WHERE id = ?", module_id)
     items = service.module_practice_exams(module_id)
+    for p in items:  # letzter abgegebener Versuch für die Liste
+        p["last_attempt"] = next((a for a in reversed(service.attempts_of(p["id"])) if a["status"] == "abgegeben"),
+                                 None) if p["markdown"] else None
     return templates.TemplateResponse(request, "practice_exams.html", {
+        "weak_spot_count": len(service.weak_spots(module_id)),
         "module": module, "b": _budget(),
         "created": [p for p in items if p["origin"] == "erstellt"],
         "originals": [p for p in items if p["origin"] == "original"],
@@ -611,10 +617,10 @@ def practice_exams_upload(request: Request, module_id: int, files: list[UploadFi
 
 
 @app.post("/modules/{module_id}/probeklausuren/neu", dependencies=[Depends(web_auth)])
-def practice_exams_new(request: Request, module_id: int, wuensche: str = Form("")):
+def practice_exams_new(request: Request, module_id: int, wuensche: str = Form(""), schwachstellen: str = Form("")):
     _get("SELECT id FROM modules WHERE id = ?", module_id)
     try:
-        pe_id = service.create_new_practice_exam(module_id, wuensche[:2000])
+        pe_id = service.create_new_practice_exam(module_id, wuensche[:2000], weak_spots=bool(schwachstellen))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except anthropic.APIError as e:
@@ -647,16 +653,171 @@ def practice_exam_pdf(pe_id: int):
     return FileResponse(service.practice_exam_path(pe), media_type="application/pdf", filename=pe["filename"])
 
 
+def _practice_minutes(pe: dict) -> int:
+    return (pe["data"] or {}).get("bearbeitungszeit_min") or practice_exams.duration_min(pe["markdown"])
+
+
+def _result_html(request: Request, attempt_id: int, task: dict, result: dict) -> str:
+    return templates.env.get_template("_pexam_result.html").render(
+        request=request, attempt_id=attempt_id, task=task, r=result, demo=settings.demo_mode)
+
+
 @app.get("/probeklausuren/{pe_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
-def practice_exam_page(request: Request, pe_id: int):
+def practice_exam_page(request: Request, pe_id: int, versuch: int = 0):
     pe = _practice_or_404(pe_id)
     module = _get("SELECT * FROM modules WHERE id = ?", pe["module_id"])
-    html = None
+    html, attempts, attempt = None, [], None
     if pe["markdown"]:
-        html = exam.link_citations(render_notes(pe["markdown"]), pe["lecture_ids"], request.state.base)
+        attempts = service.attempts_of(pe_id)
+        attempt = next((a for a in attempts if a["id"] == versuch), None) if versuch else service.open_attempt(pe_id)
+        tasks = practice_exams.split_tasks(pe["markdown"])
+        html = exam.link_citations(render_notes(practice_exams.with_answer_slots(pe["markdown"])), pe["lecture_ids"],
+                                   request.state.base)
+        box = templates.env.get_template("_pexam_answer.html")
+
+        def slot(m: re.Match) -> str:
+            i = int(m.group(1))
+            if i >= len(tasks):
+                return ""
+            answer = attempt["answers"].get(i) if attempt else None
+            return box.render(request=request, task=tasks[i], answer=answer, attempt=attempt, demo=settings.demo_mode,
+                              result_html=_result_html(request, attempt["id"], tasks[i], answer["result"])
+                              if answer and answer["result"] else "")
+        html = practice_exams.SLOT_HTML_RE.sub(slot, html)
     return templates.TemplateResponse(request, "practice_exam.html", {
-        "module": module, "pe": pe, "html": html, "b": _budget(),
-        "minutes": (pe["data"] or {}).get("bearbeitungszeit_min") or practice_exams.duration_min(pe["markdown"])})
+        "module": module, "pe": pe, "html": html, "b": _budget(), "minutes": _practice_minutes(pe),
+        "attempt": attempt, "attempts": [a for a in attempts if a["status"] == "abgegeben"]})
+
+
+# ---------- Probeklausur bearbeiten: Antworten, Fotos, Korrektur ----------
+
+class AttemptIn(BaseModel):
+    timer: bool = False
+
+
+class TextIn(BaseModel):
+    text: str = ""
+
+
+class PhotoIn(BaseModel):
+    image: str
+
+
+class DiscussIn(BaseModel):
+    messages: list[dict] = []
+
+
+def _json_call(fn, what: str):
+    """Fehler der Bearbeitungs-Endpunkte als JSON {"fehler": …} (wie bei der Antwortprüfung beim Lernen)."""
+    try:
+        return fn()
+    except BudgetError as e:
+        return JSONResponse({"fehler": str(e)}, status_code=402)
+    except ValueError as e:
+        return JSONResponse({"fehler": str(e)}, status_code=400)
+    except anthropic.APIError as e:
+        log.error("%s fehlgeschlagen: %s", what, api_error_text(e))
+        return JSONResponse({"fehler": f"Claude ist gerade nicht erreichbar: {api_error_text(e)}"}, status_code=502)
+
+
+@app.post("/probeklausuren/{pe_id}/versuch", dependencies=[Depends(web_auth)])
+def practice_attempt_start(pe_id: int, body: AttemptIn):
+    """Offenen Versuch holen bzw. anlegen; mit timer=true läuft ab jetzt die Bearbeitungszeit."""
+    pe = _practice_or_404(pe_id)
+
+    def run():
+        att = service.start_attempt(pe_id, _practice_minutes(pe) if body.timer else None)
+        return {"id": att["id"], "timer_start": att["timer_start"], "timer_min": att["timer_min"]}
+    return _json_call(run, "Versuch anlegen")
+
+
+@app.post("/versuche/{attempt_id}/aufgaben/{task_index}/antwort", dependencies=[Depends(web_auth)])
+def practice_answer_save(attempt_id: int, task_index: int, body: TextIn):
+    return _json_call(lambda: service.save_answer(attempt_id, task_index, body.text) or {"ok": True},
+                      "Antwort speichern")
+
+
+@app.post("/versuche/{attempt_id}/aufgaben/{task_index}/fotos", dependencies=[Depends(web_auth)])
+def practice_photo_add(request: Request, attempt_id: int, task_index: int, body: PhotoIn):
+    def run():
+        name = service.add_answer_photo(attempt_id, task_index, body.image)
+        return {"name": name, "url": f"{request.state.base}/versuche/{attempt_id}/fotos/{name}"}
+    return _json_call(run, "Foto speichern")
+
+
+@app.post("/versuche/{attempt_id}/aufgaben/{task_index}/fotos/{name}/loeschen", dependencies=[Depends(web_auth)])
+def practice_photo_remove(attempt_id: int, task_index: int, name: str):
+    return _json_call(lambda: service.remove_answer_photo(attempt_id, task_index, name) or {"ok": True},
+                      "Foto löschen")
+
+
+@app.get("/versuche/{attempt_id}/fotos/{name}", dependencies=[Depends(web_auth)])
+def practice_photo(attempt_id: int, name: str):
+    try:
+        path = service.photo_path(attempt_id, name)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    if not path.exists():
+        raise HTTPException(404, "Foto nicht gefunden")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.post("/versuche/{attempt_id}/aufgaben/{task_index}/pruefen", dependencies=[Depends(web_auth)])
+def practice_task_check(request: Request, attempt_id: int, task_index: int):
+    """„Jetzt prüfen“: diese Aufgabe sofort korrigieren."""
+    def run():
+        result = service.check_task(attempt_id, task_index)
+        att = service.attempt(attempt_id)
+        return {"html": _result_html(request, attempt_id, att["tasks"][task_index], result),
+                "verlauf_text": practice_exams.grade_text(result)}
+    return _json_call(run, f"Korrektur (Versuch {attempt_id})")
+
+
+@app.post("/versuche/{attempt_id}/abgeben", dependencies=[Depends(web_auth)])
+def practice_attempt_submit(attempt_id: int):
+    """Abgeben: Die übrigen Aufgaben werden im Hintergrund korrigiert; die Seite fragt den Stand ab."""
+    def run():
+        todo = service.submit_attempt(attempt_id)
+        threading.Thread(target=_grade_in_background, args=(attempt_id, todo), daemon=True).start()
+        return {"ok": True, "aufgaben": len(todo)}
+    return _json_call(run, f"Abgabe (Versuch {attempt_id})")
+
+
+def _grade_in_background(attempt_id: int, todo: list[dict]) -> None:
+    try:
+        service.grade_attempt(attempt_id, todo)
+    except Exception:
+        log.exception("Korrektur von Versuch %s fehlgeschlagen", attempt_id)
+        with service.db.connect() as conn:
+            conn.execute("UPDATE practice_attempts SET status = 'fehler', error = 'Korrektur abgebrochen – bitte"
+                         " erneut abgeben.' WHERE id = ?", (attempt_id,))
+
+
+@app.get("/versuche/{attempt_id}/status", dependencies=[Depends(web_auth)])
+def practice_attempt_status(attempt_id: int):
+    try:
+        att = service.attempt(attempt_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"status": att["status"], "korrigiert": att["graded"], "aufgaben": len(att["tasks"]), "fehler": att["error"]}
+
+
+@app.post("/versuche/{attempt_id}/aufgaben/{task_index}/besprechen", dependencies=[Depends(web_auth)])
+def practice_task_discuss(attempt_id: int, task_index: int, body: DiscussIn):
+    def run():
+        r = service.discuss_task(attempt_id, task_index, body.messages)
+        r["antwort_html"] = render_notes(r["antwort"])
+        return r
+    return _json_call(run, f"Besprechung (Versuch {attempt_id})")
+
+
+@app.post("/versuche/{attempt_id}/loeschen", dependencies=[Depends(web_auth)])
+def practice_attempt_delete(request: Request, attempt_id: int):
+    try:
+        pe_id = service.delete_attempt(attempt_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return _redirect(request, f"/probeklausuren/{pe_id}")
 
 
 @app.post("/probeklausuren/{pe_id}/einlesen", dependencies=[Depends(web_auth)])

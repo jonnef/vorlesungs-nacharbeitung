@@ -189,6 +189,33 @@ CREATE TABLE IF NOT EXISTS practice_exams (
     created_at TEXT NOT NULL
 );
 
+-- Bearbeitungen einer Probeklausur. status: offen (wird bearbeitet), korrektur (Claude korrigiert),
+-- fehler (Korrektur abgebrochen, erneut abgebbar), abgegeben. timer_start/timer_min: Countdown, falls
+-- mit „Klausur starten“ begonnen.
+CREATE TABLE IF NOT EXISTS practice_attempts (
+    id INTEGER PRIMARY KEY,
+    practice_exam_id INTEGER NOT NULL REFERENCES practice_exams(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    timer_start TEXT,
+    timer_min INTEGER,
+    error TEXT,
+    submitted_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- Antwort auf eine Aufgabe (task_index = Reihenfolge der Aufgaben in der Probeklausur): getippter Text,
+-- Fotos (Dateinamen) und Korrektur; result_for = Fingerabdruck der Antwort, zu der die Korrektur gehört.
+CREATE TABLE IF NOT EXISTS practice_answers (
+    attempt_id INTEGER NOT NULL REFERENCES practice_attempts(id) ON DELETE CASCADE,
+    task_index INTEGER NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    photos_json TEXT NOT NULL DEFAULT '[]',
+    result_json TEXT,
+    result_for TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (attempt_id, task_index)
+);
+
 CREATE TABLE IF NOT EXISTS usage_log (
     id INTEGER PRIMARY KEY,
     job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,

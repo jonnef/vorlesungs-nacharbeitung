@@ -134,7 +134,16 @@ class FakeClient:
         """Antwortprüfung: liefert je nach Prompt eine passende JSON-Bewertung."""
         self.created.append(params)
         system = params["system"]
-        if "handschriftlichen Rechenweg" in system:
+        content = params["messages"][0]["content"]
+        if "Du korrigierst eine Klausuraufgabe" in system:  # Probeklausur: Foto → 2 Punkte, getippt → zu viele
+            photo = isinstance(content, list) and any(b["type"] == "image" for b in content)
+            data = {"bewertung": "teilweise" if photo else "richtig", "punkte": 2 if photo else 99,
+                    "teilaufgaben": [{"teil": "a)", "punkte": 2, "max_punkte": 4, "kommentar": "Ansatz stimmt."}] if photo else [],
+                    "rueckmeldung": "Du hast $\\lambda$ richtig angesetzt.", "erster_fehler": "Zeile 2: Vorzeichen." if photo else "",
+                    "fehlt": ["Probe"] if photo else [], "gelesen": "Ansatz det(A - λE) = 0", "musterloesung_hinweis": ""}
+        elif "besprichst die Korrektur" in system:
+            data = {"antwort": "Stimmt, dein Weg über die Spur ist auch richtig.", "punkte": 8, "bewertung": "richtig"}
+        elif "handschriftlichen Rechenweg" in system:
             data = {"bewertung": "teilweise", "antwort": "Du hast $(2-\\lambda)^2 - 1$ angesetzt, aber $\\lambda_2$ ist falsch.",
                     "fehlt": ["Probe"], "fehler": "Zeile 3: Vorzeichenfehler.", "musterantwort_hinweis": ""}
         elif len(params["messages"]) == 1:

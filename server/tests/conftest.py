@@ -108,12 +108,16 @@ class FakeClient:
             "aufgaben": [
                 {"nr": "1", "titel": "Eigenwerte", "thema": "Eigenwerte", "typ": "Rechenaufgabe", "punkte": 12,
                  "aufgabe": "Berechnen Sie die Eigenwerte von $A = \\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}$.",
-                 "loesung_aus_vorlage": False, "loesung": "$\\lambda_1 = 1$, $\\lambda_2 = 3$."},
+                 "loesung_aus_vorlage": False, "loesung": "$\\lambda_1 = 1$, $\\lambda_2 = 3$.",
+                 "loesung_pruefung": "korrekt", "pruefung_hinweis": ""},
                 {"nr": "2", "titel": "Begriffe", "thema": "Diagonalisierbarkeit", "typ": "Verständnisfrage",
                  "punkte": 6, "aufgabe": "Erläutern Sie, wann eine Matrix diagonalisierbar ist.",
-                 "loesung_aus_vorlage": True, "loesung": "Wenn es eine Basis aus Eigenvektoren gibt."},
+                 "loesung_aus_vorlage": True, "loesung": "Wenn sie symmetrisch ist.",
+                 "loesung_pruefung": "fehlerhaft",
+                 "pruefung_hinweis": "Symmetrie reicht, ist aber nicht nötig: Es braucht eine Basis aus Eigenvektoren."},
                 {"nr": "3", "titel": "Leer", "thema": "", "typ": "", "punkte": 0, "aufgabe": "  ",
-                 "loesung_aus_vorlage": False, "loesung": ""},
+                 "loesung_aus_vorlage": False, "loesung": "", "loesung_pruefung": "eigene_loesung",
+                 "pruefung_hinweis": ""},
             ],
             "stil": "Kurze Aufgaben, „Berechnen Sie …“, „Erläutern Sie …“."})
         self.pexam_new_md = ("# Probeklausur – Lineare Algebra\n\n"

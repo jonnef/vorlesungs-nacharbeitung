@@ -369,7 +369,14 @@ Fallbearbeitungen, Essays, Multiple Choice, Programmieraufgaben …).
   Skizzen.
 - Heraus kommt die Klausur zum Üben: Bearbeitungszeit, Punkte, Hilfsmittel und alle Aufgaben mit
   zugeklappter Lösung – aus dem PDF, wenn eine drinsteht, sonst eine von Claude erstellte Musterlösung
-  (so gekennzeichnet). Dazu eine kurze Beschreibung des Stils (Aufbau, Aufgabentypen, typische
+  (so gekennzeichnet). **Mitgelieferte Lösungen werden nachgerechnet:** Claude prüft jede Lösung aus dem PDF
+  unabhängig (Rechnung, Zwischenergebnisse, Argumentation) und markiert sie als „nachgerechnet ✓“,
+  „⚠ vermutlich fehlerhaft“ (mit Prüfvermerk: was falsch ist und was richtig wäre) oder „nicht sicher
+  geprüft“. Fehlerhafte stehen oben auf der Seite und in der Liste. Der Prüfvermerk gilt auch bei der
+  Korrektur deiner Antworten und für neue Probeklausuren – wer richtig statt wie die fehlerhafte Vorlage
+  rechnet, bekommt die Punkte. Hat eine Klausur eine Fassung mit und eine ohne Lösung, nur die mit Lösung
+  hochladen (sonst steht sie doppelt in der Liste). Früher eingelesene Klausuren prüft „Neu einlesen“.
+  Dazu eine kurze Beschreibung des Stils (Aufbau, Aufgabentypen, typische
   Formulierungen). Ergeben die Aufgaben nicht die angegebene Punktzahl oder war etwas unleserlich, steht
   ein Hinweis dabei.
 - Eingelesene Klausuren fließen auch in die **Klausurvorbereitung** ein (Kürzel K1, K2, …): Themen aus

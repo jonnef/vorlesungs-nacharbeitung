@@ -50,12 +50,27 @@ beschreiben: [Abbildung: …]. Antwortmöglichkeiten bei Multiple Choice als Lis
 vollständige Musterlösung, wie sie in der Klausur volle Punktzahl bekäme (Lösungsweg, Begründung, \
 Ergebnis), bei Teilaufgaben getrennt nach a), b), … Ist eine Aufgabe ohne die Abbildung nicht \
 lösbar, sag das, statt zu raten.
+  - loesung_pruefung: Lösungen aus Vorlagen sind nicht immer richtig. Prüfe jede Lösung aus dem PDF \
+unabhängig, bevor du sie überträgst: Rechne Rechnungen selbst nach, prüfe Zwischenergebnisse, \
+Endergebnis, Einheiten, Vorzeichen und die Argumentation. "korrekt", wenn sie stimmt (kleine \
+Schreibfehler ohne Folgen sind egal); "fehlerhaft", wenn ein Ergebnis oder Schritt falsch ist bzw. \
+Wesentliches fehlt; "unsicher", wenn du es nicht sicher entscheiden kannst (z. B. Abbildung fehlt, \
+Aufgabe mehrdeutig). Für selbst erstellte Lösungen "eigene_loesung". Die Lösung in `loesung` bleibt \
+trotzdem originalgetreu – Korrekturen gehören in pruefung_hinweis.
+  - pruefung_hinweis: bei "fehlerhaft" kurz, was falsch ist, und das richtige Ergebnis bzw. den \
+richtigen Schritt (mit Rechnung); bei "unsicher" warum; sonst leer.
 - stil: 3–6 Sätze zur Machart der Klausur, damit neue Probeklausuren genauso aussehen: Aufbau, \
 Mischung der Aufgabentypen, typische Formulierungen des Prüfers (wörtlich zitieren), \
 Schwierigkeit, was besonders verlangt wird (Begründungen, Rechenwege, Fallbearbeitung im \
 Gutachtenstil …).
 
 Lässt sich eine Stelle nicht lesen, schreibe [unleserlich] statt etwas zu erfinden."""
+
+# Prüfung der Lösungen aus der Vorlage beim Einlesen
+CHECKS = ("korrekt", "fehlerhaft", "unsicher", "eigene_loesung")
+CHECK_LABELS = {"korrekt": "Lösung aus der Vorlage (nachgerechnet ✓)",
+                "fehlerhaft": "Lösung aus der Vorlage – ⚠ vermutlich fehlerhaft",
+                "unsicher": "Lösung aus der Vorlage – nicht sicher geprüft"}
 
 READ_SCHEMA = {
     "type": "object",
@@ -78,8 +93,11 @@ READ_SCHEMA = {
                     "aufgabe": {"type": "string"},
                     "loesung_aus_vorlage": {"type": "boolean"},
                     "loesung": {"type": "string"},
+                    "loesung_pruefung": {"type": "string", "enum": list(CHECKS)},
+                    "pruefung_hinweis": {"type": "string"},
                 },
-                "required": ["nr", "titel", "thema", "typ", "punkte", "aufgabe", "loesung_aus_vorlage", "loesung"],
+                "required": ["nr", "titel", "thema", "typ", "punkte", "aufgabe", "loesung_aus_vorlage", "loesung",
+                             "loesung_pruefung", "pruefung_hinweis"],
                 "additionalProperties": False,
             },
         },
@@ -117,6 +135,8 @@ Vorlagen-Aufgaben (andere Zahlen, anderer Fall, anderes Beispiel, umgedrehte Fra
 der Rest sind selbst erfundene Fragen zu Themen aus den Vorlesungen im Stil des Dozenten – \
 gern auch zu Themen, die in den Vorlagen fehlen. Konkrete Angaben statt Platzhaltern.
 - Jede Aufgabe muss mit dem Stoff aus den Notizen lösbar sein.
+- Lösungen der Vorlagen mit „Prüfvermerk – vermutlich fehlerhaft“ übernimmst du nicht; es gilt die \
+Korrektur aus dem Vermerk. Rechne deine eigenen Musterlösungen sorgfältig nach.
 
 Ausgabe in Markdown, genau so aufgebaut (die Seite zeigt die Lösungen zugeklappt):
 
@@ -203,8 +223,14 @@ def clean(data: dict) -> dict:
     for t in data.get("aufgaben", []):
         if not str(t.get("aufgabe", "")).strip():
             continue
+        check = t.get("loesung_pruefung")
+        if not t.get("loesung_aus_vorlage"):
+            check = "eigene_loesung"
+        elif check not in CHECKS[:3]:
+            check = None  # ältere Einlesung ohne Prüfung
         tasks.append({**t, "nr": str(t.get("nr") or len(tasks) + 1).strip(),
-                      "titel": str(t.get("titel", "")).strip(), "punkte": max(0, t.get("punkte") or 0)})
+                      "titel": str(t.get("titel", "")).strip(), "punkte": max(0, t.get("punkte") or 0),
+                      "loesung_pruefung": check, "pruefung_hinweis": str(t.get("pruefung_hinweis") or "").strip()})
     return {**data, "titel": str(data.get("titel", "")).strip(), "aufgaben": tasks,
             "bearbeitungszeit_min": max(0, int(data.get("bearbeitungszeit_min") or 0)),
             "gesamtpunkte": max(0, data.get("gesamtpunkte") or 0)}
@@ -225,11 +251,24 @@ def read_markdown(data: dict) -> str:
             heading += f" ({_num(t['punkte'])} Punkte)"
         lines += [heading, "", t["aufgabe"].strip(), ""]
         if t.get("loesung", "").strip():
-            label = "Lösung aus der Vorlage" if t.get("loesung_aus_vorlage") else "Musterlösung (von Claude erstellt)"
-            lines += [f"> [!solution]- {label}", _quote_block(t["loesung"]), ""]
+            if not t.get("loesung_aus_vorlage"):
+                label = "Musterlösung (von Claude erstellt)"
+            else:
+                label = CHECK_LABELS.get(t.get("loesung_pruefung"), "Lösung aus der Vorlage")
+            lines += [f"> [!solution]- {label}", _quote_block(t["loesung"] + check_note(t)), ""]
     if data.get("stil"):
         lines += ["## Stil dieser Klausur", "", data["stil"].strip(), ""]
     return "\n".join(lines).strip() + "\n"
+
+
+def check_note(task: dict) -> str:
+    """Prüfvermerk unter der Lösung der Vorlage (geht so auch in Korrektur und neue Probeklausuren ein)."""
+    hint = task.get("pruefung_hinweis", "")
+    if task.get("loesung_pruefung") == "fehlerhaft":
+        return f"\n\n**⚠ Prüfvermerk – vermutlich fehlerhaft:** {hint or 'siehe Lösungsweg'}"
+    if task.get("loesung_pruefung") == "unsicher" and hint:
+        return f"\n\n**Prüfvermerk – nicht sicher geprüft:** {hint}"
+    return ""
 
 
 def read_warnings(data: dict) -> list[str]:
@@ -239,6 +278,10 @@ def read_warnings(data: dict) -> list[str]:
     total = sum(t["punkte"] for t in data["aufgaben"])
     if data["gesamtpunkte"] and total and abs(total - data["gesamtpunkte"]) > 0.01:
         warnings.append(f"Die Aufgaben ergeben {_num(total)} Punkte, angegeben sind {_num(data['gesamtpunkte'])}.")
+    for t in data["aufgaben"]:
+        if t.get("loesung_pruefung") == "fehlerhaft":
+            warnings.append(f"Aufgabe {t['nr']}: Die Lösung der Vorlage ist vermutlich fehlerhaft – "
+                            f"{t.get('pruefung_hinweis') or 'siehe Prüfvermerk in der Lösung'}")
     if any("[unleserlich]" in t["aufgabe"] for t in data["aufgaben"]):
         warnings.append("Einige Stellen waren nicht lesbar ([unleserlich]) – bitte mit dem PDF vergleichen.")
     return warnings
@@ -261,7 +304,7 @@ def template_prompt(code: str, data: dict) -> str:
             head += f" · {_num(t['punkte'])} Punkte"
         parts.append(f"\n### {head}\n{t['aufgabe'].strip()}")
         if t.get("loesung", "").strip():
-            parts.append(f"Lösung:\n{t['loesung'].strip()}")
+            parts.append(f"Lösung:\n{t['loesung'].strip()}{check_note(t)}")
     parts.append("</vorlage>")
     return "\n".join(parts)
 
@@ -422,6 +465,8 @@ weiterargumentiert, bekommt die Punkte für die folgenden Schritte.
 - Ergebnis ohne nachvollziehbaren Weg gibt nur dann volle Punkte, wenn die Aufgabe keinen Weg verlangt.
 - Bei Text- und Fallaufgaben zählt der Inhalt (Argumente, Fachbegriffe, Struktur), nicht der Stil.
 - Halbe Punkte sind erlaubt. Nie mehr als die erreichbaren Punkte.
+- Steht in der Musterlösung ein „Prüfvermerk – vermutlich fehlerhaft“, gilt die Korrektur aus dem \
+Vermerk: Wer richtig statt wie die fehlerhafte Vorlage rechnet, bekommt die Punkte.
 
 Getippte Antworten sind oft schnell oder diktiert geschrieben: Tipp- und Erkennungsfehler und \
 ausgeschriebene Formeln („lambda gleich 3“) sind kein Abzug.

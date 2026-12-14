@@ -2,6 +2,13 @@
 {% block title %}Probeklausuren {{ module.name }}{% endblock %}
 {% block content %}
 {% set tab = "probeklausuren" %}{% include "_module_nav.html" %}
+{# Bearbeitungsstand einer Probeklausur (aus service.attempt_summary) #}
+{% macro progress(p) %}{% set g = p.progress %}
+  {%- if g.count %}<span class="pill ok" title="{{ g.count }} abgegebene{{ 'r' if g.count == 1 }} Versuch{{ 'e' if g.count > 1 }}">✓ bearbeitet ·
+    {% if g.count > 1 %}{{ g.count }}× · bestes {{ g.best.percent }} %{% else %}{{ g.last.points|pts }}/{{ g.last.max_points|pts }} P. ({{ g.last.percent }} %){% endif %}</span>
+  {%- elif g.started %}<span class="pill warn">angefangen</span>
+  {%- elif p.markdown %}<span class="pill blue">noch nicht bearbeitet</span>{% endif %}
+{%- endmacro %}
 <style>
   .pe-list { list-style:none; padding:0; margin:0; }
   .pe-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px; padding:10px 0; border-top:1px solid var(--line); }
@@ -54,7 +61,8 @@
         <span class="muted">· {{ p.created_at[8:10] }}.{{ p.created_at[5:7] }}.
         {%- if p.markdown %} · {{ (p.markdown|task_count) }} Aufgaben{% endif %}
         {%- if p.wish %} · „{{ p.wish|truncate(60) }}“{% endif %}
-        {%- if p.last_attempt %} · zuletzt {{ p.last_attempt.points|pts }}/{{ p.last_attempt.max_points|pts }} Punkte ({{ p.last_attempt.percent }} %){% endif %}</span></span>
+</span></span>
+      {{ progress(p) }}
       {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>{% endif %}
       {% if p.latest and p.latest.error and p.latest.status != "done" %}<div class="err" style="flex-basis:100%;font-size:14px">{{ p.latest.error }}</div>{% endif %}
     </li>
@@ -75,7 +83,8 @@
         {%- if p.data.bearbeitungszeit_min %} · {{ p.data.bearbeitungszeit_min }} min{% endif %}
         {%- set wrong = p.data.aufgaben|selectattr("loesung_pruefung", "equalto", "fehlerhaft")|list|length %}
         {%- if wrong %} · <span class="err">⚠ {{ wrong }} Lösung{{ "" if wrong == 1 else "en" }} der Vorlage vermutlich fehlerhaft</span>{% endif %}{% endif %}
-        {%- if p.last_attempt %} · zuletzt {{ p.last_attempt.points|pts }}/{{ p.last_attempt.max_points|pts }} Punkte ({{ p.last_attempt.percent }} %){% endif %}</span></span>
+</span></span>
+      {{ progress(p) }}
       {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>
         {% if not demo and p.latest.status in ("estimated", "blocked") %}
         <form class="inline" method="post" action="{{ request.state.base }}/jobs/{{ p.latest.id }}/submit">

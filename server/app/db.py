@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS card_reviews (
 -- 'erstellt' = auf Abruf neu erstellt. Der Inhalt steht im neuesten Job dazu (pexam_read bzw. pexam_new,
 -- source_ids.probeklausur = id); data_json = eingelesene Struktur (Aufgaben, Punkte, Zeit …) einer Vorlage.
 -- wish: Wünsche zur neuen Probeklausur (z. B. „nur Kapitel 3–5“).
+-- renamed: Titel von Hand vergeben (sonst nummeriert die App gleichnamige alte Klausuren durch).
 CREATE TABLE IF NOT EXISTS practice_exams (
     id INTEGER PRIMARY KEY,
     module_id INTEGER NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
@@ -186,6 +187,7 @@ CREATE TABLE IF NOT EXISTS practice_exams (
     page_count INTEGER,
     wish TEXT,
     data_json TEXT,
+    renamed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 
@@ -256,6 +258,8 @@ class Database:
         job_info = {r["name"]: r for r in conn.execute("PRAGMA table_info(jobs)")}
         if "module_id" not in job_info or job_info["lecture_id"]["notnull"]:
             Database._rebuild_jobs(conn)
+        if "renamed" not in {r["name"] for r in conn.execute("PRAGMA table_info(practice_exams)")}:
+            conn.execute("ALTER TABLE practice_exams ADD COLUMN renamed INTEGER NOT NULL DEFAULT 0")
         if "note" not in {r["name"] for r in conn.execute("PRAGMA table_info(usage_log)")}:
             conn.execute("ALTER TABLE usage_log ADD COLUMN note TEXT")
         if "exam_date" not in {r["name"] for r in conn.execute("PRAGMA table_info(modules)")}:

@@ -466,7 +466,8 @@ def module_page(request: Request, module_id: int):
         "hints_status": service.hints_status(module_id),
         "cards_status": service.cards_status(module_id),
         "plan": next((p for p in service.exam_plans(date.today()) if p["id"] == module_id), None),
-        "practice": service.module_practice_exams(module_id),
+        "practice": [p | {"progress": service.attempt_summary(p["id"])}
+                     for p in service.module_practice_exams(module_id)],
         "conceptmap": service.module_conceptmap(module_id)})
 
 
@@ -596,14 +597,13 @@ def exam_regenerate(request: Request, module_id: int):
 def practice_exams_page(request: Request, module_id: int):
     module = _get("SELECT * FROM modules WHERE id = ?", module_id)
     items = service.module_practice_exams(module_id)
-    for p in items:  # letzter abgegebener Versuch für die Liste
-        p["last_attempt"] = next((a for a in reversed(service.attempts_of(p["id"])) if a["status"] == "abgegeben"),
-                                 None) if p["markdown"] else None
+    for p in items:  # Bearbeitungsstand für die Liste
+        p["progress"] = service.attempt_summary(p["id"])
     return templates.TemplateResponse(request, "practice_exams.html", {
         "weak_spot_count": len(service.weak_spots(module_id)),
         "module": module, "b": _budget(),
         "created": [p for p in items if p["origin"] == "erstellt"],
-        "originals": [p for p in items if p["origin"] == "original"],
+        "originals": [p for p in reversed(items) if p["origin"] == "original"],  # in Reihenfolge der Nummern
         "lecture_count": len(service.exam_lectures(module_id)),
         "template_count": len(service.practice_exam_templates(module_id))})
 
@@ -817,6 +817,13 @@ def practice_attempt_delete(request: Request, attempt_id: int):
         pe_id = service.delete_attempt(attempt_id)
     except ValueError as e:
         raise HTTPException(404, str(e)) from e
+    return _redirect(request, f"/probeklausuren/{pe_id}")
+
+
+@app.post("/probeklausuren/{pe_id}/umbenennen", dependencies=[Depends(web_auth)])
+def practice_exam_rename(request: Request, pe_id: int, titel: str = Form("")):
+    _practice_or_404(pe_id)
+    service.rename_practice_exam(pe_id, titel)
     return _redirect(request, f"/probeklausuren/{pe_id}")
 
 

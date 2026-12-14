@@ -379,6 +379,9 @@ Fallbearbeitungen, Essays, Multiple Choice, Programmieraufgaben …).
   Dazu eine kurze Beschreibung des Stils (Aufbau, Aufgabentypen, typische
   Formulierungen). Ergeben die Aufgaben nicht die angegebene Punktzahl oder war etwas unleserlich, steht
   ein Hinweis dabei.
+- Der Titel kommt vom Deckblatt. Tragen mehrere Altklausuren denselben Titel, nummeriert die App sie in
+  der Reihenfolge des Hochladens: „Klausur Analysis II (1)“, „(2)“ … Mit **„Umbenennen“** auf der Seite
+  der Klausur lässt sich ein eigener Name vergeben (leer lassen = wieder automatisch).
 - Eingelesene Klausuren fließen auch in die **Klausurvorbereitung** ein (Kürzel K1, K2, …): Themen aus
   Altklausuren gelten als hoch relevant, die Übungsaufgaben folgen ihrem Format. Nach dem Einlesen wird
   die Klausurvorbereitung deshalb automatisch neu erstellt.
@@ -422,7 +425,9 @@ Unter jeder Aufgabe (neu erstellte wie eingelesene alte Klausuren) steht ein Fel
   danach gleich, zählt diese Korrektur beim Abgeben mit; wird sie geändert, wird sie neu korrigiert.
 - **Nachhaken oder widersprechen** unter jeder Korrektur („Mein Weg über die Spur ist doch auch richtig?“).
   Hat man recht, passt Claude die Punkte an.
-- Alle Versuche bleiben gespeichert („Deine Versuche“, in der Liste „zuletzt 38/60 Punkte“). Aufgaben mit
+- Alle Versuche bleiben gespeichert („Deine Versuche“). Die Liste zeigt bei jeder Klausur den Stand:
+  „noch nicht bearbeitet“, „angefangen“ oder „✓ bearbeitet · 38/60 P. (63 %)“ (bei mehreren Versuchen
+  Anzahl und bestes Ergebnis); die Kachel in der Modulübersicht zählt „3 / 5 bearbeitet“. Aufgaben mit
   weniger als 60 % der Punkte gelten als **Schwachstellen**: Beim Erstellen einer neuen Probeklausur übt
   sie diese Fähigkeiten gezielt mit neuen Aufgaben (abwählbar).
 - Kosten: Korrektur sofort, nicht über die Batch-API, mit `PROBEKLAUSUR_KORREKTUR_MODEL` (Standard

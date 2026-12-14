@@ -66,6 +66,12 @@
       {% if pe.origin == "original" and not (latest and latest.status in ("estimated", "blocked", "submitted")) %}
       <form class="inline" method="post" action="{{ request.state.base }}/probeklausuren/{{ pe.id }}/einlesen"><button class="secondary">Neu einlesen</button></form>
       {% endif %}
+      <details class="pe-rename"><summary class="muted" style="cursor:pointer">Umbenennen</summary>
+        <form method="post" action="{{ request.state.base }}/probeklausuren/{{ pe.id }}/umbenennen" style="display:flex;gap:6px;margin-top:6px">
+          <input name="titel" value="{{ pe.title if pe.renamed else '' }}" maxlength="120" placeholder="{{ pe.title }}" aria-label="Neuer Titel">
+          <button class="secondary">Speichern</button></form>
+        <div class="muted" style="font-size:13px">Leer lassen = automatischer Titel{% if pe.origin == "original" %} (gleichnamige werden nummeriert){% endif %}.</div>
+      </details>
       <form class="inline" method="post" action="{{ request.state.base }}/probeklausuren/{{ pe.id }}/loeschen"
             onsubmit="return confirm('{{ pe.title }} löschen?')"><button class="secondary">Löschen</button></form>
     {% endif %}

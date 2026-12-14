@@ -88,7 +88,8 @@ def test_answer_check_and_submit(client, fake_client, sample_pdf):
     assert "14 / 20 Punkte" in page and "70 %" in page and "Erster Fehler:" in page and "Neuer Versuch" in page
     assert "Zeile 2: Vorzeichen." in page and "<textarea data-text" not in page  # abgegeben: nur noch lesen
     assert client.post(f"/versuche/{a}/aufgaben/0/antwort", json={"text": "x"}).status_code == 400
-    assert "zuletzt 14/20 Punkte (70 %)" in client.get("/modules/1/probeklausuren").text
+    overview = client.get("/modules/1/probeklausuren").text
+    assert "✓ bearbeitet ·" in overview and "14/20 P. (70 %)" in overview
     assert "Probeklausur korrigiert" in client.get("/kosten").text
 
     # Schwachstelle (2 von 8 Punkten) fließt in die nächste Probeklausur ein

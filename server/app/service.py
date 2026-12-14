@@ -1366,7 +1366,8 @@ class Service:
             job = self._practice_jobs(r["id"], done=True)
             with self.db.connect() as conn:
                 data = conn.execute("SELECT data_json FROM practice_exams WHERE id = ?", (r["id"],)).fetchone()[0]
-            out.append({**r, "data": json.loads(data), "job_id": job["id"] if job else None})
+            # Titel aus der App (nummeriert bzw. umbenannt), damit K1, K2, … im Prompt unterscheidbar sind
+            out.append({**r, "data": {**json.loads(data), "titel": r["title"]}, "job_id": job["id"] if job else None})
         return out
 
     def create_new_practice_exam(self, module_id: int, wish: str = "", weak_spots: bool = True) -> int:
@@ -1421,8 +1422,10 @@ class Service:
         if job["kind"] == "pexam_read":
             data = practice_exams.clean(json.loads(text))
             with self.db.connect() as conn:
-                conn.execute("UPDATE practice_exams SET title = ?, data_json = ? WHERE id = ?",
+                conn.execute("UPDATE practice_exams SET title = CASE WHEN renamed THEN title ELSE ? END,"
+                             " data_json = ? WHERE id = ?",
                              (data["titel"] or row["title"], json.dumps(data, ensure_ascii=False), row["id"]))
+            self._number_titles(row["module_id"])
             self._set(job["id"], status="done", notes_md=practice_exams.read_markdown(data),
                       warnings_json=json.dumps(practice_exams.read_warnings(data)), error=None)
             log.info("Probeklausur %s eingelesen: %d Aufgaben", row["id"], len(data["aufgaben"]))
@@ -1441,8 +1444,48 @@ class Service:
             except Exception:
                 log.exception("Rückruf nach fertiger Probeklausur fehlgeschlagen")
 
+    def _number_titles(self, module_id: int) -> None:
+        """Gleichnamige alte Klausuren (oft trägt jede Altklausur denselben Titel vom Deckblatt) werden in der
+        Reihenfolge des Hochladens durchnummeriert: „Klausur Analysis II (1)“, „(2)“, … Von Hand
+        umbenannte bleiben, wie sie sind."""
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, title, filename, data_json FROM practice_exams WHERE module_id = ? AND origin = 'original'"
+                " AND renamed = 0 ORDER BY id", (module_id,))]
+            groups: dict[str, list[dict]] = {}
+            for r in rows:
+                data = json.loads(r["data_json"]) if r["data_json"] else {}
+                r["base"] = (data.get("titel") or Path(r["filename"] or "Klausur").stem).strip()
+                groups.setdefault(r["base"].casefold(), []).append(r)
+            for group in groups.values():
+                for i, r in enumerate(group, start=1):
+                    title = r["base"] if len(group) == 1 else f"{r['base']} ({i})"
+                    if title != r["title"]:
+                        conn.execute("UPDATE practice_exams SET title = ? WHERE id = ?", (title, r["id"]))
+
+    def rename_practice_exam(self, pe_id: int, title: str) -> None:
+        """Eigener Titel; leer = wieder automatisch (bei alten Klausuren nummeriert)."""
+        row = self._practice_row(pe_id)
+        title = " ".join(title.split())[:120]
+        with self.db.connect() as conn:
+            if title:
+                conn.execute("UPDATE practice_exams SET title = ?, renamed = 1 WHERE id = ?", (title, pe_id))
+            else:
+                conn.execute("UPDATE practice_exams SET renamed = 0 WHERE id = ?", (pe_id,))
+        self._number_titles(row["module_id"])
+
+    def attempt_summary(self, pe_id: int) -> dict:
+        """Bearbeitungsstand für Listen: abgegebene Versuche, bestes und letztes Ergebnis, angefangen?"""
+        attempts = self.attempts_of(pe_id) if self.practice_exam(pe_id)["markdown"] else []
+        done = [a for a in attempts if a["status"] == "abgegeben"]
+        open_ = next((a for a in attempts if a["status"] != "abgegeben"), None)
+        started = bool(open_ and any(x["text"].strip() or x["photos"] for x in open_["answers"].values()))
+        return {"count": len(done), "best": max(done, key=lambda a: a["percent"]) if done else None,
+                "last": done[-1] if done else None, "started": started or bool(open_ and open_["timer_start"])}
+
     def module_practice_exams(self, module_id: int) -> list[dict]:
         """Alle Probeklausuren des Moduls (neueste zuerst) mit Status des neuesten Auftrags und fertigem Inhalt."""
+        self._number_titles(module_id)  # auch für schon früher eingelesene gleichnamige Klausuren
         with self.db.connect() as conn:
             rows = [dict(r) for r in conn.execute(
                 "SELECT * FROM practice_exams WHERE module_id = ? ORDER BY id DESC", (module_id,))]

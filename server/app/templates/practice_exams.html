@@ -72,7 +72,9 @@
       <span class="grow"><a href="{{ request.state.base }}/probeklausuren/{{ p.id }}"><strong>{{ p.title }}</strong></a>
         <span class="muted">· {{ p.filename }} · {{ p.page_count }} Seite{{ "" if p.page_count == 1 else "n" }}
         {%- if p.data %} · {{ p.data.aufgaben|length }} Aufgaben{% if p.data.gesamtpunkte %} · {{ p.data.gesamtpunkte|round|int }} Punkte{% endif %}
-        {%- if p.data.bearbeitungszeit_min %} · {{ p.data.bearbeitungszeit_min }} min{% endif %}{% endif %}
+        {%- if p.data.bearbeitungszeit_min %} · {{ p.data.bearbeitungszeit_min }} min{% endif %}
+        {%- set wrong = p.data.aufgaben|selectattr("loesung_pruefung", "equalto", "fehlerhaft")|list|length %}
+        {%- if wrong %} · <span class="err">⚠ {{ wrong }} Lösung{{ "" if wrong == 1 else "en" }} der Vorlage vermutlich fehlerhaft</span>{% endif %}{% endif %}
         {%- if p.last_attempt %} · zuletzt {{ p.last_attempt.points|pts }}/{{ p.last_attempt.max_points|pts }} Punkte ({{ p.last_attempt.percent }} %){% endif %}</span></span>
       {% if p.latest and p.latest.status != "done" %}<span class="status s-{{ p.latest.status }}">{{ labels[p.latest.status] }}</span>
         {% if not demo and p.latest.status in ("estimated", "blocked") %}
@@ -88,7 +90,8 @@
   </ul>
   {% else %}
   <p class="muted" style="margin-top:0">Noch keine alten Klausuren. Am besten Altklausuren oder Probeklausuren des
-    Dozenten, gern mit Lösungen – fehlen sie, schreibt Claude eine Musterlösung.</p>
+    Dozenten, gern mit Lösungen – fehlen sie, schreibt Claude eine Musterlösung. Mitgelieferte Lösungen
+    rechnet Claude beim Einlesen nach und markiert fehlerhafte.</p>
   {% endif %}
   {% if not demo %}
   <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren/hochladen" enctype="multipart/form-data" style="margin-top:12px">

@@ -47,12 +47,22 @@ def test_read_old_exam(client, fake_client, sample_pdf):
     assert "*Bearbeitungszeit: 90 Minuten · Gesamtpunkte: 20 · Hilfsmittel: ein handbeschriebenes A4-Blatt*" in md
     assert "## Aufgabe 1: Eigenwerte (12 Punkte)" in md
     assert "> [!solution]- Musterlösung (von Claude erstellt)" in md and "> [!solution]- Lösung aus der Vorlage" in md
-    assert pe["warnings"] == ["Die Aufgaben ergeben 18 Punkte, angegeben sind 20."]
+    assert pe["warnings"] == [
+        "Die Aufgaben ergeben 18 Punkte, angegeben sind 20.",
+        "Aufgabe 2: Die Lösung der Vorlage ist vermutlich fehlerhaft – Symmetrie reicht, ist aber nicht nötig: "
+        "Es braucht eine Basis aus Eigenvektoren."]
+    # Prüfung der Lösungen aus der Vorlage: Kennzeichnung und Prüfvermerk in der Lösung
+    assert "> [!solution]- Lösung aus der Vorlage – ⚠ vermutlich fehlerhaft" in md
+    assert "> **⚠ Prüfvermerk – vermutlich fehlerhaft:** Symmetrie reicht" in md
+    request = fake_client.messages.batches.created[0][0]["params"]
+    assert "Prüfe jede Lösung aus dem PDF" in request["system"]
+    assert "loesung_pruefung" in request["output_config"]["format"]["schema"]["properties"]["aufgaben"]["items"]["required"]
 
     page = client.get(f"/probeklausuren/{pe_id}").text
     assert "Klausur starten" in page and 'data-minutes="90"' in page and "callout-solution" in page
     overview = client.get("/modules/1/probeklausuren").text
     assert "Klausur WS 2023/24" in overview and "2 Aufgaben" in overview and "Neue Probeklausur erstellen" in overview
+    assert "⚠ 1 Lösung der Vorlage vermutlich fehlerhaft" in overview
     assert "Probeklausuren" in client.get("/modules/1").text
     assert client.get(f"/probeklausuren/{pe_id}.pdf").content == sample_pdf.read_bytes()
     assert "(Probeklausur eingelesen)" in client.get("/kosten").text
@@ -87,6 +97,7 @@ def test_new_practice_exam(client, fake_client, sample_pdf):
     assert json.loads(job["source_ids"]) == {"probeklausur": pe_id, "vorlesungen": [lecture_id], "vorlagen": [pe_old]}
     content = fake_client.messages.batches.created[-1][0]["params"]["messages"][0]["content"]
     assert '<vorlage kuerzel="K1" titel="Klausur WS 2023/24">' in content and "Lösung:" in content
+    assert "Prüfvermerk – vermutlich fehlerhaft:** Symmetrie reicht" in content  # Korrektur geht mit
     assert 'kuerzel="V1"' in content and "<wuensche>\nnur Eigenwerte, 60 Minuten\n</wuensche>" in content
     assert "<bisherige_probeklausuren>" not in content
     _finish(fake_client)

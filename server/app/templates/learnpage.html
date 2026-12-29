@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Lernseite {{ module.name }}{% endblock %}
+{% block content %}
+{% set tab = "lernseite" %}{% include "_module_nav.html" %}
+<style>
+  .lp-form textarea { width:100%; box-sizing:border-box; font:inherit; padding:8px 10px; border-radius:8px;
+                      border:1px solid var(--line); background:var(--bg); color:var(--fg); min-height:64px; }
+  .lp-form fieldset { border:0; padding:0; margin:0 0 10px; }
+  .lp-form fieldset label { display:block; padding:4px 0; }
+  .lp-toc { margin:6px 0 0; padding-left:1.3em; }
+  .lp-toc li { padding:2px 0; }
+  .notes h2 { scroll-margin-top:12px; }
+</style>
+{% set latest = data.latest %}
+{% set pending = latest and latest.status in ("estimated", "blocked", "submitted") %}
+
+{% if latest and latest.status != "done" %}
+<div class="card">
+  <span class="status s-{{ latest.status }}">{{ {"estimated": "wartet auf Freigabe", "blocked": "Budget reicht nicht", "submitted": "in Arbeit", "failed": "Fehler"}[latest.status] }}</span>
+  {% if pending %}<span class="muted">Neue Lernseite zu {{ latest.sources.klausuren|map(attribute="title")|join(", ") }}
+    {%- if not demo %} · höchstens {{ "%.2f"|format(latest.cost_est_usd) }} USD{% endif %}
+    {%- if latest.status == "submitted" %} · meist nach einigen Minuten fertig – Seite später neu laden{% endif %}</span>{% endif %}
+  {% if latest.error %}<p class="err">{{ latest.error }}</p>{% endif %}
+  {% if not demo and latest.status in ("estimated", "blocked") %}
+  <form class="inline" method="post" action="{{ request.state.base }}/jobs/{{ latest.id }}/submit">
+    <input type="hidden" name="back" value="/modules/{{ module.id }}/lernseite"><button>Jetzt starten</button></form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if page %}
+<div class="card">
+  <strong>Erst verstehen, dann üben</strong>
+  <span class="muted">· Stand {{ page.updated_at[8:10] }}.{{ page.updated_at[5:7] }}.</span>
+  <p class="muted" style="margin:6px 0 0">Erklärt die Themen aus
+    {% for k in page.sources.klausuren %}{% if k.id in exams|map(attribute="id") %}<a href="{{ request.state.base }}/probeklausuren/{{ k.id }}">{{ k.code }} {{ k.title }}</a>{% else %}{{ k.code }} {{ k.title }}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
+    – mit eigenen Beispielen, ohne die Aufgaben zu verraten.
+    {%- if page.sources.wunsch %} Wünsche: „{{ page.sources.wunsch }}“{% endif %}</p>
+  {% if toc %}
+  <ol class="lp-toc">{% for t in toc %}<li><a href="#{{ t.id }}">{{ t.text }}</a></li>{% endfor %}</ol>
+  {% endif %}
+  <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px 16px">
+    <a href="{{ request.state.base }}/modules/{{ module.id }}/lernseite.md?fassung={{ page.id }}">Markdown herunterladen</a>
+    {% if not demo %}<a href="#neu">Neue Lernseite erstellen</a>{% endif %}
+  </div>
+  {% if data.pages|length > 1 %}
+  <details style="margin-top:8px"><summary class="muted">Alle Fassungen ({{ data.pages|length }})</summary>
+    <ul class="plain" style="margin:6px 0 0">{% for p in data.pages %}
+      <li><a href="{{ request.state.base }}/modules/{{ module.id }}/lernseite?fassung={{ p.id }}"{% if p.id == page.id %} aria-current="page"{% endif %}>
+        {{- p.updated_at[8:10] }}.{{ p.updated_at[5:7] }}.: {{ p.sources.klausuren|map(attribute="title")|join(", ") }}</a>
+        {%- if p.id == page.id %} <span class="muted">(angezeigt)</span>{% endif %}</li>{% endfor %}</ul></details>
+  {% endif %}
+</div>
+
+{% if page.warnings %}
+<div class="card warn">
+  <strong>Bitte prüfen:</strong>
+  <ul>{% for w in page.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div class="notes-tools"><button type="button" class="secondary" data-open>Alles aufklappen</button>
+  <button type="button" class="secondary" data-close>Alles zuklappen</button></div>
+<article class="card notes exam" data-key="lernseite-{{ page.id }}">{{ html|safe }}</article>
+{% set module_id = module.id %}{% include "_notes_assets.html" %}
+{% include "_checklist.html" %}
+{% endif %}
+
+{% if not demo or not page %}
+<h2 id="neu">Neue Lernseite</h2>
+<div class="card lp-form">
+  {% if not exams %}
+  <p class="muted" style="margin:0">Die Lernseite erklärt dir die Themen deiner Probeklausuren, bevor du sie bearbeitest.
+    Dafür braucht es zuerst eine: Lade unter <a href="{{ request.state.base }}/modules/{{ module.id }}/probeklausuren">Probeklausuren</a>
+    eine alte Klausur hoch oder lass eine neue erstellen.</p>
+  {% elif latest and latest.status == "submitted" %}
+  <p class="muted" style="margin:0">Gerade entsteht eine Lernseite – danach kannst du hier eine weitere erstellen.</p>
+  {% elif not demo %}
+  <p class="muted" style="margin-top:0">Claude erklärt dir die Themen, die in den ausgewählten Klausuren geprüft werden: Idee,
+    nötiges Wissen, Vorgehen, Beispiel, typische Fehler und Kontrollfragen. Die Klausuraufgaben werden nicht verraten.
+    {%- if weak_spot_count %} Deine Schwachstellen aus früheren Versuchen ({{ weak_spot_count }}) werden besonders gründlich erklärt.{% endif %}</p>
+  <form method="post" action="{{ request.state.base }}/modules/{{ module.id }}/lernseite">
+    <fieldset><legend class="muted">Vorbereiten auf</legend>
+      {% for e in exams %}
+      <label><input type="checkbox" name="klausuren" value="{{ e.id }}"{% if not selected or selected == e.id %} checked{% endif %}>
+        {{ e.title }} <span class="muted">· {{ "alte Klausur" if e.origin == "original" else "neu erstellt" }} · {% set n = e.markdown|task_count %}{{ n }} Aufgabe{{ "" if n == 1 else "n" }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <label for="wuensche" class="muted">Wünsche (optional)</label>
+    <textarea id="wuensche" name="wuensche" maxlength="2000"
+      placeholder="z. B. Eigenwerte ganz von vorn erklären · ich habe nur 30 Minuten · mehr Beispiele"></textarea>
+    <button style="margin-top:8px">Lernseite erstellen</button>
+  </form>
+  <p class="muted" style="margin-bottom:0">Meist nach einigen Minuten fertig (Batch-Verarbeitung), manchmal dauert es länger –
+    mit Mitteilungen aufs Handy kommt Bescheid. Die Höchstkosten stehen danach dabei.</p>
+  {% else %}
+  <p class="muted" style="margin:0">Noch keine Lernseite.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

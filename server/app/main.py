@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import (answercheck, cards, conceptmap, demo, exam, glossary, hints, ordering, practice_exams, push, search,
+from . import (answercheck, cards, conceptmap, demo, exam, glossary, hints, learnpage, ordering, practice_exams, push, search,
                slides, speech)
 from .config import settings
 from .db import Database
@@ -60,6 +60,20 @@ def _notify_practice_exam_done(row: dict, job: dict) -> None:
 
 
 service.on_practice_exam_done.append(_notify_practice_exam_done)
+
+
+def _notify_learnpage_done(job: dict) -> None:
+    """Mitteilung, wenn eine Lernseite fertig ist."""
+    if settings.demo_mode or not pusher.count():
+        return
+    with service.db.connect() as conn:
+        module = conn.execute("SELECT name FROM modules WHERE id = ?", (job["module_id"],)).fetchone()["name"]
+    threading.Thread(target=pusher.send, daemon=True, kwargs={
+        "title": "Lernseite fertig", "body": module,
+        "url": f"/modules/{job['module_id']}/lernseite", "tag": f"lernseite-{job['module_id']}"}).start()
+
+
+service.on_learnpage_done.append(_notify_learnpage_done)
 
 
 def send_reminder() -> None:
@@ -389,7 +403,8 @@ def api_exam(module_name: str):
 
 JOB_KIND_LABELS = {"notes": "Notizen", "glossary": "Glossar", "hints": "Prüfungshinweise", "cards": "Karteikarten",
                    "cardcheck": "Karten aussortieren", "conceptmap": "Concept Map", "exam": "Klausurvorbereitung",
-                   "pexam_read": "Probeklausur einlesen", "pexam_new": "Probeklausur erstellen"}
+                   "pexam_read": "Probeklausur einlesen", "pexam_new": "Probeklausur erstellen",
+                   "learnpage": "Lernseite"}
 
 
 def _job_link(job: dict) -> str:
@@ -399,6 +414,7 @@ def _job_link(job: dict) -> str:
             "cards": f"/lernen/karten?modul={m}", "cardcheck": f"/lernen/karten?modul={m}",
             "conceptmap": f"/modules/{m}/concept-map", "exam": f"/modules/{m}/klausur",
             "pexam_read": f"/modules/{m}/probeklausuren", "pexam_new": f"/modules/{m}/probeklausuren",
+            "learnpage": f"/modules/{m}/lernseite",
             }.get(job["kind"], f"/lectures/{job['lecture_id']}")
 
 
@@ -467,6 +483,7 @@ def module_page(request: Request, module_id: int):
         "cards_status": service.cards_status(module_id),
         "plan": next((p for p in service.exam_plans(date.today()) if p["id"] == module_id), None),
         "practice": service.module_practice_exams(module_id),
+        "learnpages": service.module_learnpages(module_id),
         "conceptmap": service.module_conceptmap(module_id)})
 
 
@@ -626,6 +643,58 @@ def practice_exams_new(request: Request, module_id: int, wuensche: str = Form(""
     except anthropic.APIError as e:
         raise HTTPException(502, f"Claude-API-Fehler bei der Token-Zählung: {api_error_text(e)}") from e
     return _redirect(request, f"/probeklausuren/{pe_id}")
+
+
+def _learnpage(module_id: int, fassung: int) -> tuple[dict, dict | None]:
+    """Alle Lernseiten des Moduls und die gewählte Fassung (0 = neueste)."""
+    data = service.module_learnpages(module_id)
+    if not fassung:
+        return data, data["pages"][0] if data["pages"] else None
+    page = next((p for p in data["pages"] if p["id"] == fassung), None)
+    if not page:
+        raise HTTPException(404, "Diese Lernseite gibt es nicht.")
+    return data, page
+
+
+@app.get("/modules/{module_id}/lernseite", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+def learnpage_page(request: Request, module_id: int, fassung: int = 0, klausur: int = 0):
+    """`klausur`: nur diese Probeklausur im Formular vorauswählen (Link von der Probeklausur-Seite)."""
+    module = _get("SELECT * FROM modules WHERE id = ?", module_id)
+    data, page = _learnpage(module_id, fassung)
+    html, toc = None, []
+    if page:
+        html, toc = with_toc(exam.link_citations(render_notes(strip_title(page["notes_md"])),
+                                                 page["sources"]["vorlesungen"], request.state.base))
+    exams = service.learnpage_exams(module_id)
+    return templates.TemplateResponse(request, "learnpage.html", {
+        "module": module, "b": _budget(), "data": data, "page": page, "html": html,
+        "toc": [t for t in toc if t["level"] == 2], "exams": exams,
+        "selected": klausur if any(e["id"] == klausur for e in exams) else 0,
+        "weak_spot_count": len(service.weak_spots(module_id))})
+
+
+@app.get("/modules/{module_id}/lernseite.md", response_class=PlainTextResponse, dependencies=[Depends(web_auth)])
+def learnpage_md(module_id: int, fassung: int = 0):
+    module = _get("SELECT * FROM modules WHERE id = ?", module_id)
+    _, page = _learnpage(module_id, fassung)
+    if not page:
+        raise HTTPException(404, "Noch keine Lernseite")
+    text = learnpage.legend(page["sources"]["klausuren"], service._lectures_by_id(page["sources"]["vorlesungen"]))
+    filename = quote(f"Lernseite {module['name']}.md")
+    return PlainTextResponse(f"{text}\n\n{page['notes_md'].strip()}\n", media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
+
+
+@app.post("/modules/{module_id}/lernseite", dependencies=[Depends(web_auth)])
+def learnpage_create(request: Request, module_id: int, klausuren: list[int] = Form([]), wuensche: str = Form("")):
+    _get("SELECT id FROM modules WHERE id = ?", module_id)
+    try:
+        service.create_learnpage_job(module_id, klausuren, wuensche[:2000])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except anthropic.APIError as e:
+        raise HTTPException(502, f"Claude-API-Fehler bei der Token-Zählung: {api_error_text(e)}") from e
+    return _redirect(request, f"/modules/{module_id}/lernseite")
 
 
 def _practice_or_404(pe_id: int) -> dict:

@@ -172,7 +172,7 @@ mit dem neuen Material erneut (die aktualisierte Fassung landet auch wieder in i
   Karten) und **Kosten**; rechts zeigt ein Balken, wie viel vom Monatsbudget verbraucht ist.
 - Jedes Modul hat Reiter: **Übersicht** (Kacheln für Lernen, Glossar, Concept Map, Prüfungshinweise,
   Klausurvorbereitung, darunter Klausurtermin und Vorlesungen), **Glossar**, **Concept Map**,
-  **Prüfungshinweise**, **Klausurvorbereitung**, **Probeklausuren** und **Materialien** (Skripte hochladen,
+  **Prüfungshinweise**, **Klausurvorbereitung**, **Lernseite**, **Probeklausuren** und **Materialien** (Skripte hochladen,
   bemalte Folien zuordnen).
 - Vorlesungen mit noch nicht geöffneten Notizen sind mit „NEU“ markiert.
 
@@ -429,6 +429,28 @@ Unter jeder Aufgabe (neu erstellte wie eingelesene alte Klausuren) steht ein Fel
   Sonnet 5.5) – grob 0,01–0,03 $ pro Aufgabe, mit Fotos etwas mehr. Vor dem Abgeben wird geprüft, ob die
   Höchstkosten ins Monatsbudget passen; die Kosten stehen unter „Kosten“.
 
+## Lernseite
+
+Zum Lernen, **bevor** du dich an eine Probeklausur setzt: Der Reiter **Lernseite** erklärt die Themen, die
+in deinen Probeklausuren geprüft werden.
+
+- Unter „Neue Lernseite“ die Probeklausuren auswählen (alte und neu erstellte, voreingestellt alle) und bei
+  Bedarf Wünsche angeben („Eigenwerte ganz von vorn“, „ich habe nur 30 Minuten“). Von einer Probeklausur
+  führt **„💡 Themen vorher erklären lassen“** direkt dorthin, mit nur dieser Klausur ausgewählt.
+- Oben steht ein Überblick, welches Thema in welcher Aufgabe vorkommt und wie viele Punkte es bringt. Zu
+  jedem Thema: worum es geht, was man wissen muss, Vorgehen Schritt für Schritt, ein durchgerechnetes
+  Beispiel, typische Fehler und zugeklappte Kontrollfragen. Am Ende eine Checkliste zum Abhaken (wird im
+  Browser gemerkt).
+- **Verrät die Aufgaben nicht:** Claude ist angewiesen, eigene Beispiele zu nehmen und weder Aufgaben noch
+  Lösungen der Klausuren wiederzugeben – nur Thema, Aufgabentyp und Punkte.
+- Grundlage sind außerdem die Notizen aller Vorlesungen, die Prüfungshinweise und deine **Schwachstellen**
+  aus früheren Versuchen, die besonders gründlich erklärt werden. Quellen führen zur Stelle in der Vorlesung.
+- Entsteht nur auf Abruf über die Batch-API: meist nach einigen Minuten fertig, manchmal später – also am
+  besten etwas vor dem Lernen starten. Mit Mitteilungen aufs Handy kommt „Lernseite fertig“. Frühere
+  Fassungen bleiben abrufbar.
+- Die Höchstkosten werden wie immer vorab gegen das Monatsbudget geprüft (mit dem Standardmodell rund
+  0,60 $ plus Eingabe; tatsächlich meist deutlich weniger).
+
 ## Als App aufs Handy (Home-Bildschirm)
 
 Die Weboberfläche lässt sich wie eine App installieren – mit Icon, im Vollbild ohne Browserleiste und
@@ -535,6 +557,8 @@ Höchstkosten eines Auftrags.
 | `PROBEKLAUSUR_KORREKTUR_MODEL` | `claude-sonnet-5-5` | Modell für die Korrektur deiner Lösungen (z. B. `claude-opus-5` für strengere Prüfung) |
 | `PROBEKLAUSUR_KORREKTUR_EFFORT` | `medium` | Denkaufwand bei der Korrektur |
 | `PROBEKLAUSUR_KORREKTUR_MAX_TOKENS` | `8000` | Deckel pro korrigierter Aufgabe bzw. Nachfrage |
+| `LERNSEITE_EFFORT` | `medium` | Denkaufwand für die Lernseite |
+| `LERNSEITE_MAX_TOKENS` | `48000` | Deckel für eine Lernseite (inkl. Denkprozess) |
 | `PUSH_REMINDER_TIME` | `18:00` | Uhrzeit der täglichen Erinnerung an fällige Karten (leer = keine) |
 | `PUSH_CONTACT` | `mailto:vorlesungen@example.org` | Absender-Kontakt für den Push-Dienst; bei Problemen auf dem iPhone die eigene Adresse eintragen |
 | `API_TOKEN` | – | gemeinsamer Schlüssel für den Mac-Watcher |

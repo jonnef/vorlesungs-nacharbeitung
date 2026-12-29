@@ -16,7 +16,7 @@ import anthropic
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
 from anthropic.types.messages.batch_create_params import Request
 
-from . import (answercheck, cardcheck, cards, conceptmap, exam, glossary, hints, lecture_slides,
+from . import (answercheck, cardcheck, cards, conceptmap, exam, glossary, hints, learnpage, lecture_slides,
                practice_exams, pricing)
 from .config import Settings
 from .db import Database, now
@@ -62,6 +62,7 @@ class Service:
         self._photo_lock = threading.Lock()
         self.on_notes_done: list = []  # Rückrufe nach fertigen Notizen (z. B. Mitteilung aufs Handy)
         self.on_practice_exam_done: list = []  # Rückrufe nach eingelesener bzw. neu erstellter Probeklausur
+        self.on_learnpage_done: list = []  # Rückrufe nach fertiger Lernseite
 
     @property
     def client(self) -> anthropic.Anthropic:
@@ -799,16 +800,18 @@ class Service:
             # neueren Job derselben Probeklausur; gelöschte Probeklausuren zählen nicht.
             rows = [dict(r) for r in conn.execute(
                 "SELECT j.id, j.kind, j.status, j.error, j.cost_est_usd, j.lecture_id,"
-                " COALESCE(l.title, pe.title) AS title, m.id AS module_id, m.name AS module FROM jobs j"
+                " COALESCE(l.title, pe.title, 'zu Probeklausuren') AS title, m.id AS module_id, m.name AS module FROM jobs j"
                 " LEFT JOIN lectures l ON l.id = j.lecture_id"
                 " LEFT JOIN practice_exams pe ON j.lecture_id IS NULL"
                 "  AND pe.id = json_extract(j.source_ids, '$.probeklausur')"
                 " JOIN modules m ON m.id = COALESCE(l.module_id, j.module_id)"
-                " WHERE j.status IN ('estimated', 'blocked', 'failed') AND (l.id IS NOT NULL OR pe.id IS NOT NULL)"
+                " WHERE j.status IN ('estimated', 'blocked', 'failed') "
+                " AND (l.id IS NOT NULL OR pe.id IS NOT NULL OR j.kind = 'learnpage')"
                 " AND NOT EXISTS ("
                 "   SELECT 1 FROM jobs n LEFT JOIN lectures nl ON nl.id = n.lecture_id"
                 "   WHERE n.kind = j.kind AND n.id > j.id"
                 f"   AND (n.lecture_id = j.lecture_id OR (j.kind IN ({kinds}) AND nl.module_id = l.module_id)"
+                "        OR (j.kind = 'learnpage' AND n.module_id = j.module_id)"
                 "        OR (j.lecture_id IS NULL AND n.source_ids = j.source_ids)))"
                 " ORDER BY j.status = 'failed' DESC, j.id DESC")]
             running = conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'submitted'").fetchone()["c"]
@@ -1477,6 +1480,67 @@ class Service:
         if row["origin"] == "original":
             self.practice_exam_path(row).unlink(missing_ok=True)
 
+    # ---------- Lernseite ----------
+
+    def learnpage_exams(self, module_id: int) -> list[dict]:
+        """Fertige Probeklausuren des Moduls als Grundlage: alte (K1, K2, …), dann neu erstellte (P1, P2, …)."""
+        ready = [p for p in reversed(self.module_practice_exams(module_id)) if p["markdown"]]
+        old = [p for p in ready if p["origin"] == "original" and p["data"]]
+        new = [p for p in ready if p["origin"] == "erstellt"]
+        return ([{**p, "code": practice_exams.template_code(i)} for i, p in enumerate(old)]
+                + [{**p, "code": f"P{i + 1}"} for i, p in enumerate(new)])
+
+    def create_learnpage_job(self, module_id: int, exam_ids: list[int], wish: str = "") -> int:
+        with self.db.connect() as conn:
+            module = conn.execute("SELECT name FROM modules WHERE id = ?", (module_id,)).fetchone()["name"]
+        exams = [e for e in self.learnpage_exams(module_id) if e["id"] in exam_ids]
+        if not exams:
+            raise ValueError("Bitte mindestens eine fertige Probeklausur auswählen.")
+        lectures = self.exam_lectures(module_id)
+        by_lecture: dict[int, list[dict]] = {}
+        for h in self.module_hints(module_id):
+            by_lecture.setdefault(h["lecture_id"], []).append(h)
+        params = learnpage.build_request(
+            model=self.settings.model, effort=self.settings.learnpage_effort,
+            max_tokens=self.settings.learnpage_max_tokens, module=module, exams=exams,
+            lectures=[{"title": l["title"], "notes": l["notes_md"],
+                       "hints": hints.for_exam_prompt(by_lecture.get(l["id"], []))} for l in lectures],
+            weak_spots=self.weak_spots(module_id), wish=wish)
+        return self._insert_job(None, "learnpage", params, [], module_id=module_id, source_ids={
+            "klausuren": [{"id": e["id"], "code": e["code"], "title": e["title"]} for e in exams],
+            "vorlesungen": [l["id"] for l in lectures], "wunsch": wish.strip()})
+
+    def _store_learnpage(self, job: dict, text: str) -> None:
+        sources = json.loads(job["source_ids"])
+        warnings = exam.validate(text, self._lectures_by_id(sources["vorlesungen"]))
+        if not learnpage.topics(text):
+            warnings.insert(0, "Keine Themen erkannt – bitte neu erstellen.")
+        self._set(job["id"], status="done", notes_md=text, warnings_json=json.dumps(warnings), error=None)
+        log.info("Lernseite (Job %s) fertig", job["id"])
+        for callback in self.on_learnpage_done:
+            try:
+                callback(job)
+            except Exception:
+                log.exception("Rückruf nach fertiger Lernseite fehlgeschlagen")
+
+    def _lectures_by_id(self, lecture_ids: list[int]) -> list[dict]:
+        """Vorlesungen in der gegebenen Reihenfolge; gelöschte bleiben als Platzhalter, damit V1, V2, … stimmen."""
+        with self.db.connect() as conn:
+            rows = [conn.execute("SELECT id, title, duration_sec FROM lectures WHERE id = ?", (i,)).fetchone()
+                    for i in lecture_ids]
+        return [dict(r) if r else {"id": None, "title": "(gelöscht)", "duration_sec": 0} for r in rows]
+
+    def module_learnpages(self, module_id: int) -> dict:
+        """Fertige Lernseiten des Moduls (neueste zuerst) und der neueste Auftrag."""
+        with self.db.connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, status, error, cost_est_usd, notes_md, warnings_json, source_ids, updated_at FROM jobs"
+                " WHERE module_id = ? AND kind = 'learnpage' ORDER BY id DESC", (module_id,))]
+        for r in rows:
+            r["sources"] = json.loads(r["source_ids"])
+            r["warnings"] = json.loads(r["warnings_json"] or "[]")
+        return {"pages": [r for r in rows if r["status"] == "done"], "latest": rows[0] if rows else None}
+
     # ---------- Probeklausuren bearbeiten und korrigieren ----------
 
     MAX_PHOTOS_PER_TASK = 8
@@ -1909,6 +1973,14 @@ class Service:
             except (json.JSONDecodeError, AttributeError, TypeError, KeyError) as e:
                 self._set(job["id"], status="failed", error=f"Antwort nicht lesbar: {e}")
             return
+        if job["kind"] == "learnpage":
+            if msg.stop_reason == "max_tokens":
+                if not retry_id:
+                    self._set(job["id"], status="failed",
+                              error="Lernseite beim Token-Deckel abgeschnitten (LERNSEITE_MAX_TOKENS erhöhen).")
+                return
+            self._store_learnpage(job, text)
+            return
         if job["kind"] == "exam":
             sources = json.loads(job["source_ids"] or "[]")
             with self.db.connect() as conn:
@@ -1943,7 +2015,8 @@ class Service:
 
     # Bei diesen Arten wird eine am Token-Deckel abgeschnittene Antwort automatisch mit doppeltem Deckel
     # wiederholt. Notizen nicht: eine neue Fassung zöge Glossar, Karten und Hinweise mit sich.
-    RETRY_KINDS = ("glossary", "hints", "cards", "cardcheck", "conceptmap", "exam", "pexam_read", "pexam_new")
+    RETRY_KINDS = ("glossary", "hints", "cards", "cardcheck", "conceptmap", "exam", "pexam_read", "pexam_new",
+                   "learnpage")
 
     def _retry_truncated(self, job: dict) -> int | None:
         """Neuer Versuch desselben Auftrags mit doppeltem Deckel (bis zur Modellgrenze).

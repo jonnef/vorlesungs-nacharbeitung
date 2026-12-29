@@ -39,7 +39,8 @@ class FakeBatches:
         is_conceptmap = "Concept Map" in system
         is_pexam_read = "Du liest eine alte Klausur" in system
         is_pexam_new = "neue Probeklausur zu einem Modul" in system
-        text = (self.parent.pexam_read_json if is_pexam_read else self.parent.pexam_new_md if is_pexam_new
+        is_learnpage = "Erstelle jetzt die Lernseite" in str(request["params"]["messages"])
+        text = (self.parent.learnpage_md if is_learnpage else self.parent.pexam_read_json if is_pexam_read else self.parent.pexam_new_md if is_pexam_new
                 else self.parent.cardcheck_answer(request["params"]) if is_cardcheck
                 else self.parent.conceptmap_json if is_conceptmap else self.parent.cards_json if is_cards
                 else self.parent.hints_json if is_hints else self.parent.glossary_json if is_glossary
@@ -126,6 +127,11 @@ class FakeClient:
                              "> [!solution]- Musterlösung und Bewertung\n> 4 und 5.\n>\n"
                              "> **Quellen:** [V1 00:00:40], angelehnt an K1 Aufgabe 1\n\n"
                              "## Aufgabe 2: Begriffe (8 Punkte)\n\nWas ist ein Eigenvektor? [V1 09:00:00]\n")
+        self.learnpage_md = ("# Lernseite – Lineare Algebra\n\nFang mit Eigenwerten an.\n\n## Überblick\n\n"
+                             "| Thema | Kommt vor in |\n|---|---|\n| Eigenwerte | K1 Aufgabe 1 |\n\n"
+                             "## Eigenwerte\n\n### Worum es geht\n\nRichtungen, die bleiben. [V1 00:00:40]\n\n"
+                             "> [!question]- Kontrollfrage: Eigenwerte von diag(7, 9)?\n> 7 und 9.\n\n"
+                             "## Bevor du anfängst\n\n- [ ] Ich kann Eigenwerte berechnen. [V1 09:00:00]")
         self.counted = []
         self.messages = SimpleNamespace(count_tokens=self._count, batches=FakeBatches(self), create=self._create)
         self.created = []  # Sofort-Aufrufe (Antwortprüfung)

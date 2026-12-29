@@ -44,21 +44,6 @@
   <button type="button" class="secondary" data-close>Alles zuklappen</button></div>
 <article class="card notes exam" data-key="klausur-{{ module.id }}-{{ data.updated_at }}">{{ html|safe }}</article>
 {% set module_id = module.id %}{% include "_notes_assets.html" %}
-<script>
-  // Checkliste: Häkchen pro Fassung im Browser merken
-  (function () {
-    var article = document.querySelector(".exam");
-    var key = article.dataset.key, saved = {};
-    try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) {}
-    article.querySelectorAll("input.task-list-item-checkbox").forEach(function (box, i) {
-      box.disabled = false;
-      box.checked = !!saved[i];
-      box.addEventListener("change", function () {
-        saved[i] = box.checked;
-        try { localStorage.setItem(key, JSON.stringify(saved)); } catch (e) {}
-      });
-    });
-  })();
-</script>
+{% include "_checklist.html" %}
 {% endif %}
 {% endblock %}

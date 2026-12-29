@@ -66,6 +66,10 @@ class Settings:
     practice_grade_effort: str = field(default_factory=lambda: _env("PROBEKLAUSUR_KORREKTUR_EFFORT", "medium"))
     practice_grade_max_tokens: int = field(default_factory=lambda: int(_env("PROBEKLAUSUR_KORREKTUR_MAX_TOKENS", "8000")))
 
+    # Lernseite: erklärt vor dem Üben die Themen der Probeklausuren (auf Abruf, pro Modul).
+    learnpage_effort: str = field(default_factory=lambda: _env("LERNSEITE_EFFORT", "medium"))
+    learnpage_max_tokens: int = field(default_factory=lambda: int(_env("LERNSEITE_MAX_TOKENS", "48000")))
+
     # Concept Map pro Modul (aus den Glossareinträgen).
     conceptmap_effort: str = field(default_factory=lambda: _env("CONCEPTMAP_EFFORT", "medium"))
     # Deckel inkl. Denkprozess; große Module brauchen Platz für viele Begriffe und Kanten.

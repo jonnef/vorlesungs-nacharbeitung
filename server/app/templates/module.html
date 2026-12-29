@@ -46,6 +46,12 @@
     {% elif exam.markdown %}<span class="v small">Stand {{ exam.updated_at[8:10] }}.{{ exam.updated_at[5:7] }}.</span>
     <span class="s">aus {{ exam.lectures|length }} Vorlesungen</span>
     {% else %}<span class="v small">noch keine</span><span class="s">entsteht, sobald Notizen fertig sind</span>{% endif %}</a>
+  <a class="tile" href="{{ base }}/lernseite"><span class="k">💡 Lernseite</span>
+    {% if learnpages.latest and learnpages.latest.status in ("estimated", "blocked", "submitted") %}
+    <span class="v small">wird erstellt</span><span class="s">Erklärungen zu deinen Probeklausuren</span>
+    {% elif learnpages.pages %}<span class="v small">Stand {{ learnpages.pages[0].updated_at[8:10] }}.{{ learnpages.pages[0].updated_at[5:7] }}.</span>
+    <span class="s">Erklärungen zu deinen Probeklausuren</span>
+    {% else %}<span class="v small">noch keine</span><span class="s">Themen der Probeklausuren vor dem Üben erklären lassen</span>{% endif %}</a>
   {% set made = practice|selectattr("origin", "equalto", "erstellt")|list %}
   {% set originals = practice|selectattr("origin", "equalto", "original")|list %}
   <a class="tile" href="{{ base }}/probeklausuren" aria-label="Probeklausuren: {{ made|length }} erstellt"><span class="k">🧪 Probeklausuren</span>

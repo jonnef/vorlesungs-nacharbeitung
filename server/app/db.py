@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS lectures (
 --       source_ids = [[lecture_id, notes_job_id, hints_job_id], …, ["K", probeklausur_id, job_id], …]
 --       der verwendeten Quellen) oder hints (Prüfungshinweise einer Vorlesung, source_job_id = Notizen-Job)
 --       oder pexam_read / pexam_new (Probeklausur einlesen bzw. neu erstellen; ohne Vorlesung,
---       source_ids = {"probeklausur": id, …})
+--       source_ids = {"probeklausur": id, …}) oder learnpage (Lernseite zu Probeklausuren; ohne Vorlesung,
+--       source_ids = {"klausuren": [{id, code, title}, …], "vorlesungen": [id, …], "wunsch": …})
 -- module_id: Modul des Jobs (bei Jobs ohne Vorlesung die einzige Zuordnung)
 -- status: estimated (wartet auf Freigabe), blocked (Budget), submitted, done, failed
 CREATE TABLE IF NOT EXISTS jobs (
